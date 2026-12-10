@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import threading
@@ -14,6 +15,7 @@ import pytest
 
 from agent.config import AgentConfig
 from agent.orchestrator import Orchestrator
+from agent.repo_sources import RepoSource
 from agent.sandbox_runner import SandboxResult
 from agent.test_generator import TestGenerator
 from agent.ui_server import create_ui_server, parse_pytest_results
@@ -137,6 +139,25 @@ def test_ui_server_endpoints_and_run_commit_trigger(tmp_path: Path) -> None:
             assert "def test_seed():" in detail["generated_test_code"]
             assert detail["parsed_tests"]["counts"]["passed"] == 1
 
+        # 4b. Formatted unit test report downloads (.docx and .pdf)
+        with urllib.request.urlopen(
+            f"{base_url}/api/runs/run_20261209T180000Z_seed123/report?format=docx"
+        ) as resp:
+            docx_bytes = resp.read()
+            assert resp.status == 200
+            assert "wordprocessingml" in resp.headers.get("Content-Type", "")
+            assert ".docx" in resp.headers.get("Content-Disposition", "")
+            assert docx_bytes[:2] == b"PK"
+
+        with urllib.request.urlopen(
+            f"{base_url}/api/runs/run_20261209T180000Z_seed123/report?format=pdf"
+        ) as resp:
+            pdf_bytes = resp.read()
+            assert resp.status == 200
+            assert resp.headers.get("Content-Type") == "application/pdf"
+            assert ".pdf" in resp.headers.get("Content-Disposition", "")
+            assert pdf_bytes.startswith(b"%PDF-1.4")
+
         # 5. Missing run returns 404
         with pytest.raises(urllib.error.HTTPError) as exc_info:
             urllib.request.urlopen(f"{base_url}/api/runs/does_not_exist")
@@ -217,4 +238,149 @@ some deprecation warning
     assert [c["name"] for c in parsed["cases"]] == ["test_alpha", "test_beta"]
     assert "AssertionError" in parsed["failures_block"]
     assert "deprecation warning" in parsed["warnings_block"]
+
+
+def test_ui_server_github_scan_upload_and_batch_commit_selection(tmp_path: Path) -> None:
+    local_repo = tmp_path / "local_repo"
+    local_repo.mkdir()
+    _git(local_repo, "init")
+    _git(local_repo, "config", "user.name", "Test")
+    _git(local_repo, "config", "user.email", "test@example.com")
+    (local_repo / "local_mod.py").write_text("def x():\n    return 1\n", encoding="utf-8")
+    _git(local_repo, "add", "local_mod.py")
+    _git(local_repo, "commit", "-m", "local init")
+
+    gh_repo = tmp_path / "gh_repo"
+    gh_repo.mkdir()
+    _git(gh_repo, "init")
+    _git(gh_repo, "config", "user.name", "Octo")
+    _git(gh_repo, "config", "user.email", "octo@example.com")
+    (gh_repo / "math_ops.py").write_text("def mul(a, b):\n    return a * b\n", encoding="utf-8")
+    _git(gh_repo, "add", "math_ops.py")
+    _git(gh_repo, "commit", "-m", "feat: add mul")
+    sha1 = _git(gh_repo, "rev-parse", "HEAD")
+
+    (gh_repo / "str_ops.py").write_text("def upper(s):\n    return s.upper()\n", encoding="utf-8")
+    _git(gh_repo, "add", "str_ops.py")
+    _git(gh_repo, "commit", "-m", "feat: add upper")
+    sha2 = _git(gh_repo, "rev-parse", "HEAD")
+
+    cfg = AgentConfig(
+        gemini_api_key="test-key",
+        target_repo_path=local_repo,
+        runs_dir=tmp_path / "runs",
+        state_file=tmp_path / ".agent_state.json",
+    )
+
+    def orch_factory(c: AgentConfig) -> Orchestrator:
+        return Orchestrator(
+            c,
+            test_generator=TestGenerator(_StubProvider()),
+            sandbox_runner=_StubSandbox(),  # type: ignore[arg-type]
+            output_fn=lambda _: None,
+        )
+
+    seen_github_calls: list[tuple[str, str | None, str | None]] = []
+
+    def fake_github_sync(url: str, workspaces_dir: Path, *, branch=None, token=None) -> RepoSource:
+        seen_github_calls.append((url, branch, token))
+        return RepoSource(
+            source_id="github_octo__demo",
+            source_type="github",
+            label="github.com/octo/demo",
+            repo_path=gh_repo,
+            repo_url="https://github.com/octo/demo",
+            branch=branch or "master",
+            has_git_history=True,
+        )
+
+    server = create_ui_server(
+        cfg,
+        host="127.0.0.1",
+        port=0,
+        orchestrator_factory=orch_factory,
+        github_sync_fn=fake_github_sync,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}"
+
+    try:
+        # 1. Connect GitHub URL and scan commits (including explicit JSON null for branch/token)
+        gh_req = urllib.request.Request(
+            f"{base_url}/api/sources/github",
+            data=json.dumps({"url": "https://github.com/octo/demo", "branch": None, "token": None}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(gh_req) as resp:
+            gh_payload = json.loads(resp.read().decode("utf-8"))
+            assert gh_payload["source"]["source_type"] == "github"
+            assert gh_payload["scan"]["total_commits"] == 2
+            assert len(gh_payload["scan"]["commits"]) == 2
+            assert seen_github_calls[-1] == ("https://github.com/octo/demo", None, None)
+
+        # 2. Run multiple selected commits via POST /api/jobs
+        batch_req = urllib.request.Request(
+            f"{base_url}/api/jobs",
+            data=json.dumps({"shas": [sha2, sha1]}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(batch_req) as resp:
+            assert resp.status == 202
+            job = json.loads(resp.read().decode("utf-8"))
+
+        final_job = job
+        for _ in range(50):
+            with urllib.request.urlopen(f"{base_url}/api/jobs/{job['job_id']}") as resp:
+                final_job = json.loads(resp.read().decode("utf-8"))
+                if final_job["status"] in {"completed", "error"}:
+                    break
+            time.sleep(0.05)
+
+        assert final_job["status"] == "completed"
+        assert final_job["completed_count"] == 2
+        assert final_job["source_label"] == "github.com/octo/demo"
+        assert len(final_job["reports"]) == 2
+        assert final_job["reports"][0]["source_label"] == "github.com/octo/demo"
+
+        # 3. Upload a plain folder without .git
+        upload_req = urllib.request.Request(
+            f"{base_url}/api/sources/upload",
+            data=json.dumps(
+                {
+                    "folder_name": "uploaded_pkg",
+                    "files": [
+                        {
+                            "path": "uploaded_pkg/helper.py",
+                            "content_b64": base64.b64encode(b"def ok():\n    return True\n").decode("ascii"),
+                        }
+                    ],
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(upload_req) as resp:
+            up_payload = json.loads(resp.read().decode("utf-8"))
+            assert up_payload["source"]["source_type"] == "upload"
+            assert up_payload["source"]["has_git_history"] is False
+            assert up_payload["scan"]["total_commits"] == 1
+            assert up_payload["scan"]["commits"][0]["testable_files"] == ["helper.py"]
+
+        # 4. Switch back to local repo
+        local_req = urllib.request.Request(
+            f"{base_url}/api/sources/local",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(local_req) as resp:
+            loc_payload = json.loads(resp.read().decode("utf-8"))
+            assert loc_payload["source"]["source_type"] == "local"
+            assert loc_payload["scan"]["total_commits"] == 1
+    finally:
+        server.shutdown()
+        server.server_close()
 

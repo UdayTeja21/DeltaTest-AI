@@ -232,3 +232,41 @@ def test_orchestrator_watch_initializes_and_detects_new_commit(tmp_path: Path) -
     assert provider.calls == 1
     assert sandbox.calls == 1
 
+
+def test_orchestrator_repairs_initial_syntax_error(tmp_path: Path) -> None:
+    repo, sha = _create_repo_with_python_commit(tmp_path)
+    cfg = _make_config(tmp_path, repo)
+
+    broken_resp = json.dumps(
+        {
+            "target_files": ["math_ops.py"],
+            "rationale": "Broken syntax",
+            "test_code": "def test_bad(:\n    assert True\n",
+        }
+    )
+    fixed_resp = json.dumps(
+        {
+            "target_files": ["math_ops.py"],
+            "rationale": "Repaired syntax",
+            "test_code": "def test_good():\n    assert True\n",
+        }
+    )
+    provider = _StubProvider([broken_resp, fixed_resp])
+    sandbox = _StubSandbox(
+        [SandboxResult(passed=True, exit_code=0, stdout="1 passed", stderr="", duration_seconds=0.3)]
+    )
+
+    orch = Orchestrator(
+        cfg,
+        test_generator=TestGenerator(provider),
+        sandbox_runner=sandbox,  # type: ignore[arg-type]
+        output_fn=lambda _: None,
+    )
+    report = orch.process_commit(sha)
+
+    assert report.status == "passed"
+    assert report.repair_attempted is True
+    assert report.attempts == 1
+    assert provider.calls == 2
+    assert sandbox.calls == 1
+

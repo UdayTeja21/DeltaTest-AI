@@ -25,8 +25,9 @@ Rules:
 1. Write tests ONLY using Python standard library + pytest (no third-party packages unless clearly part of the target code).
 2. Cover normal behavior, boundary conditions, and edge/error cases for the modified functions or classes.
 3. Keep tests 100% deterministic: avoid real network calls, wall-clock flakiness, or non-deterministic randomness (use pytest monkeypatch/unittest.mock if needed).
-4. Assume pytest runs inside an isolated container with PYTHONPATH=/workspace:/workspace/src. Import target modules using their repository import path (e.g., if file is src/pkg/mod.py, import pkg.mod; if pkg/mod.py, import pkg.mod).
-5. Return ONLY a JSON object with this exact schema:
+4. Assume pytest runs inside an isolated container or temp workspace rooted at the repository root (with PYTHONPATH including repo root and src/). Import Python target modules using their repository import path (e.g., if file is src/pkg/mod.py, import pkg.mod; if pkg/mod.py, import pkg.mod).
+5. If any target files are non-Python (e.g., .ts, .tsx, .js, .jsx, .json, .html, .css, .md), write pytest verification tests that inspect those files from Path('.') using pathlib, json, or re to validate structure, expected symbols/exports, and diff invariants.
+6. Return ONLY a JSON object with this exact schema:
 {
   "target_files": ["path/to/file.py"],
   "rationale": "Brief explanation of what behaviors and edge cases the tests cover.",
@@ -45,6 +46,10 @@ class RateLimitError(LLMProviderError):
 
 class InvalidGeneratedCodeError(LLMProviderError):
     """Raised when the LLM output cannot be parsed into valid Python test code."""
+
+    def __init__(self, message: str, *, raw_code: str = "") -> None:
+        super().__init__(message)
+        self.raw_code = raw_code
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,13 +273,17 @@ def parse_llm_response(
         rationale = "Extracted Python test code from non-JSON model response."
 
     if not code:
-        raise InvalidGeneratedCodeError("LLM response contained empty test_code.")
+        raise InvalidGeneratedCodeError(
+            "LLM response contained empty test_code.",
+            raw_code=raw_text[:4000],
+        )
 
     try:
         ast.parse(code)
     except SyntaxError as exc:
         raise InvalidGeneratedCodeError(
-            f"Generated test code has invalid Python syntax at line {exc.lineno}: {exc.msg}"
+            f"Generated test code has invalid Python syntax at line {exc.lineno}: {exc.msg}",
+            raw_code=code,
         ) from exc
 
     return GeneratedTests(

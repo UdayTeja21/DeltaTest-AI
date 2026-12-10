@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -185,8 +187,14 @@ class SandboxRunner:
         commit_sha: str,
         generated: GeneratedTests,
     ) -> SandboxResult:
-        """Execute `generated` tests against `commit_sha` inside a resource-limited Docker container."""
-        self.ensure_image()
+        """Execute `generated` tests against `commit_sha` in Docker, falling back to an isolated temp dir if Docker is unavailable."""
+        docker_available = True
+        fallback_reason = ""
+        try:
+            self.ensure_image()
+        except SandboxError as exc:
+            docker_available = False
+            fallback_reason = str(exc)
 
         start_time = time.monotonic()
         container_id: str | None = None
@@ -199,6 +207,14 @@ class SandboxRunner:
             ai_tests_dir.mkdir(parents=True, exist_ok=True)
             test_rel_path = f"_delta_tests/{generated.test_filename}"
             (staging_dir / test_rel_path).write_text(generated.test_code, encoding="utf-8")
+
+            if not docker_available:
+                return self._run_local_isolated(
+                    staging_dir=staging_dir,
+                    test_rel_path=test_rel_path,
+                    start_time=start_time,
+                    fallback_reason=fallback_reason,
+                )
 
             create_cmd = [
                 "docker",
@@ -273,3 +289,68 @@ class SandboxRunner:
             finally:
                 if container_id:
                     self._run(["docker", "rm", "-f", container_id], timeout=15)
+
+    def _run_local_isolated(
+        self,
+        *,
+        staging_dir: Path,
+        test_rel_path: str,
+        start_time: float,
+        fallback_reason: str,
+    ) -> SandboxResult:
+        """Execute pytest in an isolated git-archive temp directory when Docker is unavailable."""
+        cmd = [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-v",
+            "--tb=short",
+            "-p",
+            "no:cacheprovider",
+            test_rel_path,
+        ]
+        safe_env = {
+            key: val
+            for key, val in os.environ.items()
+            if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}
+        }
+        safe_env["PYTHONDONTWRITEBYTECODE"] = "1"
+        safe_env["PYTHONPATH"] = str(staging_dir)
+        notice = f"[Local Isolated Sandbox] Docker unavailable ({fallback_reason[:120]}); executed in {staging_dir}\n"
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(staging_dir),
+                env=safe_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=float(self.config.sandbox_timeout_seconds),
+                check=False,
+            )
+            duration = time.monotonic() - start_time
+            return SandboxResult(
+                passed=proc.returncode == 0,
+                exit_code=proc.returncode,
+                stdout=f"{notice}{proc.stdout}",
+                stderr=proc.stderr,
+                duration_seconds=round(duration, 3),
+                timed_out=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            duration = time.monotonic() - start_time
+            stdout = exc.stdout if isinstance(exc.stdout, str) else ""
+            stderr = exc.stderr if isinstance(exc.stderr, str) else ""
+            timeout_msg = (
+                f"Isolated sandbox execution exceeded timeout of {self.config.sandbox_timeout_seconds}s."
+            )
+            return SandboxResult(
+                passed=False,
+                exit_code=124,
+                stdout=f"{notice}{stdout}",
+                stderr=f"{stderr}\n{timeout_msg}".strip(),
+                duration_seconds=round(duration, 3),
+                timed_out=True,
+                error_message=timeout_msg,
+            )

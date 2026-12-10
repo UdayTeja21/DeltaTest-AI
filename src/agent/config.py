@@ -51,6 +51,14 @@ class AgentConfig:
     max_repair_attempts: int = 1
     runs_dir: Path = Path("runs")
     state_file: Path = Path(".agent_state.json")
+    rate_limit_per_minute: int = 120
+    heavy_rate_limit_per_minute: int = 20
+    dashboard_access_token: str = ""
+    allowed_origins: tuple[str, ...] = ()
+    trust_proxy_headers: bool = True
+    cf_access_required: bool = False
+    turnstile_site_key: str = ""
+    turnstile_secret_key: str = ""
 
     @property
     def generated_tests_dir(self) -> Path:
@@ -122,6 +130,24 @@ class AgentConfig:
             get_env("STATE_FILE", ".agent_state.json").strip() or ".agent_state.json"
         ).expanduser()
 
+        rate_limit_per_minute = _parse_int(
+            "RATE_LIMIT_PER_MINUTE",
+            get_env("RATE_LIMIT_PER_MINUTE", "120").strip() or "120",
+            minimum=1,
+        )
+        heavy_rate_limit_per_minute = _parse_int(
+            "HEAVY_RATE_LIMIT_PER_MINUTE",
+            get_env("HEAVY_RATE_LIMIT_PER_MINUTE", "20").strip() or "20",
+            minimum=1,
+        )
+        dashboard_access_token = get_env("DASHBOARD_ACCESS_TOKEN", "").strip()
+        raw_origins = get_env("ALLOWED_ORIGINS", "").strip()
+        allowed_origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
+        trust_proxy_headers = get_env("TRUST_PROXY_HEADERS", "true").strip().lower() not in {"0", "false", "no"}
+        cf_access_required = get_env("CF_ACCESS_REQUIRED", "false").strip().lower() in {"1", "true", "yes"}
+        turnstile_site_key = get_env("TURNSTILE_SITE_KEY", "").strip()
+        turnstile_secret_key = get_env("TURNSTILE_SECRET_KEY", "").strip()
+
         config = cls(
             gemini_api_key=api_key,
             gemini_model=model,
@@ -137,6 +163,14 @@ class AgentConfig:
             max_repair_attempts=max_repair_attempts,
             runs_dir=runs_dir,
             state_file=state_file,
+            rate_limit_per_minute=rate_limit_per_minute,
+            heavy_rate_limit_per_minute=heavy_rate_limit_per_minute,
+            dashboard_access_token=dashboard_access_token,
+            allowed_origins=allowed_origins,
+            trust_proxy_headers=trust_proxy_headers,
+            cf_access_required=cf_access_required,
+            turnstile_site_key=turnstile_site_key,
+            turnstile_secret_key=turnstile_secret_key,
         )
         config.validate(require_api_key=require_api_key)
         return config

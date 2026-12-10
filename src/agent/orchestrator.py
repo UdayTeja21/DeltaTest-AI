@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Literal
@@ -22,8 +22,10 @@ from agent.git_watcher import (
     save_state,
 )
 from agent.sandbox_runner import SandboxError, SandboxResult, SandboxRunner
+from agent.security import inspect_code_security
 from agent.test_generator import (
     GeneratedTests,
+    InvalidGeneratedCodeError,
     LLMProviderError,
     TestGenerator,
     create_provider,
@@ -54,6 +56,11 @@ class RunReport:
     stderr: str = ""
     error: str | None = None
     report_path: str | None = None
+    source_type: str | None = None
+    source_label: str | None = None
+    repo_url: str | None = None
+    security_status: str = "clean"
+    security_findings: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -77,7 +84,16 @@ class Orchestrator:
         self._out = output_fn
         self._sleep = sleep_fn
 
-    def process_commit(self, commit_ref: str, *, allow_repair: bool = True) -> RunReport:
+    def process_commit(
+        self,
+        commit_ref: str,
+        *,
+        allow_repair: bool = True,
+        force_run: bool = False,
+        source_type: str | None = None,
+        source_label: str | None = None,
+        repo_url: str | None = None,
+    ) -> RunReport:
         """Run the full Delta Test AI pipeline on a single commit ref or SHA."""
         started = time.monotonic()
         now = datetime.now(timezone.utc)
@@ -90,24 +106,51 @@ class Orchestrator:
         sandbox_result: SandboxResult | None = None
         attempts = 0
         repair_attempted = False
+        sec_scan: dict[str, object] = {"status": "clean", "findings_count": 0, "findings": []}
 
         try:
             self._out(f"[DIFF] Inspecting commit {commit_ref} in {self.config.target_repo_path}...")
             commit = extract_commit_context(self.config.target_repo_path, commit_ref)
+            sec_scan = inspect_code_security(
+                [(cf.path, cf.diff or cf.context) for cf in commit.changed_files]
+            )
+            self._out(
+                f"[DIFF] Integrated Security Scan: {sec_scan['status']} "
+                f"({sec_scan['findings_count']} finding(s))."
+            )
 
             if not commit.is_testable:
-                self._out(f"[DIFF] Commit {commit.short_sha} skipped: {commit.skip_reason}")
-                report = RunReport(
-                    run_id=f"run_{ts_slug}_{commit.short_sha}",
-                    timestamp=ts_iso,
-                    commit_sha=commit.sha,
-                    short_sha=commit.short_sha,
-                    commit_message=commit.message,
-                    status="skipped",
-                    skip_reason=commit.skip_reason,
-                    duration_seconds=round(time.monotonic() - started, 3),
+                if not force_run:
+                    self._out(f"[DIFF] Commit {commit.short_sha} skipped: {commit.skip_reason}")
+                    report = RunReport(
+                        run_id=f"run_{ts_slug}_{commit.short_sha}",
+                        timestamp=ts_iso,
+                        commit_sha=commit.sha,
+                        short_sha=commit.short_sha,
+                        commit_message=commit.message,
+                        status="skipped",
+                        skip_reason=commit.skip_reason,
+                        duration_seconds=round(time.monotonic() - started, 3),
+                        source_type=source_type,
+                        source_label=source_label,
+                        repo_url=repo_url,
+                        security_status=str(sec_scan["status"]),
+                        security_findings=list(sec_scan["findings"]),  # type: ignore[arg-type]
+                    )
+                    return self._finalize_report(report, ts_slug)
+
+                non_deleted = [
+                    replace(cf, is_testable=True, skip_reason=None)
+                    for cf in commit.changed_files
+                    if not cf.status.upper().startswith("D")
+                ]
+                if not non_deleted and commit.changed_files:
+                    non_deleted = [replace(cf, is_testable=True, skip_reason=None) for cf in commit.changed_files]
+                commit = replace(commit, changed_files=non_deleted)
+                self._out(
+                    f"[DIFF] Promoting {len(commit.testable_files)} changed file(s) "
+                    "for full 5-step pipeline verification."
                 )
-                return self._finalize_report(report, ts_slug)
 
             self._out(
                 f"[DIFF] Found {len(commit.testable_files)} testable file(s): "
@@ -117,7 +160,29 @@ class Orchestrator:
                 f"[GEN] Generating pytest unit tests using {self.config.llm_provider} "
                 f"({self.config.gemini_model})..."
             )
-            generated = self.test_generator.generate_tests(commit)
+            max_repairs = min(self.config.max_repair_attempts, 1) if allow_repair else 0
+            try:
+                generated = self.test_generator.generate_tests(commit)
+            except InvalidGeneratedCodeError as exc:
+                if max_repairs < 1:
+                    raise
+                repair_attempted = True
+                self._out(
+                    f"[GEN] Initial generation had syntax/parse error ({exc}). "
+                    "Attempting bounded self-correction (1/1)..."
+                )
+                broken_stub = GeneratedTests(
+                    test_code=exc.raw_code or "# invalid generated test code",
+                    target_files=list(commit.testable_files),
+                    rationale="Initial generation failed syntax validation.",
+                    test_filename=f"test_delta_{commit.short_sha}.py",
+                )
+                generated = self.test_generator.repair_tests(
+                    commit,
+                    broken_stub,
+                    f"Syntax/validation error before sandbox run:\n{exc}",
+                )
+
             generated_path = self._write_generated_test(generated)
             self._out(f"[GEN] Wrote generated test suite to {generated_path}")
 
@@ -132,12 +197,16 @@ class Orchestrator:
                 generated,
             )
 
-            max_repairs = min(self.config.max_repair_attempts, 1) if allow_repair else 0
-            if not sandbox_result.passed and not sandbox_result.timed_out and max_repairs >= 1:
+            if (
+                not sandbox_result.passed
+                and not sandbox_result.timed_out
+                and not repair_attempted
+                and max_repairs >= 1
+            ):
                 repair_attempted = True
                 self._out(
                     f"[SANDBOX] Initial run failed (exit code {sandbox_result.exit_code}). "
-                    "Attempting bounded self-correction (1/1)..."
+                    "Attempting bounded self-correction (1/1) for 100% match..."
                 )
                 failure_feedback = self._format_failure_feedback(sandbox_result)
                 self._out("[GEN] Requesting repaired pytest code from LLM...")
@@ -145,13 +214,17 @@ class Orchestrator:
                 generated_path = self._write_generated_test(generated)
                 self._out(f"[GEN] Updated generated test suite at {generated_path}")
 
-                self._out("[SANDBOX] Re-running repaired tests in Docker sandbox...")
+                self._out("[SANDBOX] Re-running repaired tests in sandbox...")
                 attempts = 2
                 sandbox_result = self.sandbox_runner.run_tests(
                     self.config.target_repo_path,
                     commit.sha,
                     generated,
                 )
+                if sandbox_result.passed:
+                    self._out("[REPAIR] 100% match achieved after self-repair!")
+            elif sandbox_result.passed:
+                self._out("[REPAIR] 100% match verified — all tests passed on initial run.")
 
             status: RunStatus = "passed" if sandbox_result.passed else "failed"
             report = RunReport(
@@ -171,6 +244,11 @@ class Orchestrator:
                 stdout=sandbox_result.stdout,
                 stderr=sandbox_result.stderr,
                 error=sandbox_result.error_message,
+                source_type=source_type,
+                source_label=source_label,
+                repo_url=repo_url,
+                security_status=str(sec_scan["status"]),
+                security_findings=list(sec_scan["findings"]),  # type: ignore[arg-type]
             )
             return self._finalize_report(report, ts_slug)
 
@@ -195,6 +273,11 @@ class Orchestrator:
                 stdout=sandbox_result.stdout if sandbox_result else "",
                 stderr=sandbox_result.stderr if sandbox_result else "",
                 error=str(exc),
+                source_type=source_type,
+                source_label=source_label,
+                repo_url=repo_url,
+                security_status=str(sec_scan["status"]),
+                security_findings=list(sec_scan["findings"]),  # type: ignore[arg-type]
             )
             return self._finalize_report(report, ts_slug)
 
