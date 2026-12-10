@@ -6,6 +6,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Delta Test AI — Unit Test Generator</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%233b82f6'/%3E%3Cstop offset='100%25' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M32 14L50 48H14L32 14Z' fill='none' stroke='%23ffffff' stroke-width='5' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <style>
     :root {
       --bg: #080a0f;
@@ -879,16 +880,28 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
     .app-footer {
       max-width: 1460px;
-      margin: 0 auto;
-      padding: 16px 24px 28px;
+      margin: 8px auto 0;
+      padding: 16px 24px 26px;
       border-top: 1px solid var(--border);
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 12px;
       font-size: 12.5px;
       color: var(--muted);
+    }
+    .footer-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .footer-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0.75;
     }
     .footer-author {
       display: inline-flex;
@@ -897,25 +910,36 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       gap: 8px;
     }
     .footer-author strong { color: var(--text); font-weight: 700; }
+    .footer-links {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
     .footer-link {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 3px 10px;
-      border-radius: 999px;
+      justify-content: center;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 8px;
       border: 1px solid var(--border-strong);
-      background: var(--panel-2);
-      color: var(--accent);
+      background: var(--panel);
+      color: var(--text);
       text-decoration: none;
-      font-family: var(--mono);
-      font-size: 11.5px;
-      font-weight: 600;
-      transition: all 0.15s ease;
+      font-size: 14px;
+      font-weight: 700;
+      transition: all 0.16s ease;
     }
+    .footer-link svg { width: 15px; height: 15px; fill: currentColor; display: block; }
+    .footer-link.linkedin { color: #0a66c2; }
+    [data-theme="dark"] .footer-link.linkedin { color: #60a5fa; }
     .footer-link:hover {
       border-color: var(--accent);
+      color: var(--accent);
       background: rgba(59, 130, 246, 0.12);
       transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(59, 130, 246, 0.18);
     }
     @media (max-width: 560px) {
       .app-footer { padding: 14px 12px 24px; justify-content: center; text-align: center; }
@@ -1115,12 +1139,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   </main>
 
   <footer class="app-footer">
-    <span>Delta Test AI · Autonomous Unit Test &amp; Security Verification</span>
+    <span class="footer-brand">
+      <span class="footer-dot" aria-hidden="true"></span>
+      <span>Delta Test AI · Autonomous Unit Test &amp; Security Verification</span>
+    </span>
     <span class="footer-author">
-      Built by <strong>Uday</strong>
-      <a class="footer-link" href="https://uday-portfolio.base44.app/" target="_blank" rel="noopener noreferrer">
-        uday-portfolio.base44.app ↗
-      </a>
+      <span>Built by <strong>Uday</strong></span>
+      <span class="footer-links">
+        <a class="footer-link" href="https://uday-portfolio.base44.app/" target="_blank" rel="noopener noreferrer" title="Portfolio" aria-label="Portfolio">
+          ↗
+        </a>
+        <a class="footer-link linkedin" href="https://www.linkedin.com/in/uday-teja-248664245/" target="_blank" rel="noopener noreferrer" title="LinkedIn" aria-label="LinkedIn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z"/></svg>
+        </a>
+      </span>
     </span>
   </footer>
 
