@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.env
+.agent_state.json
+runs/
+dist/
+build/
+.github/modernize/
