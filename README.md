@@ -1,6 +1,20 @@
 # Delta Test AI
 
-**Delta Test AI** is an autonomous, \$0-cost **Git-Commit Test Agent** written in Python. It monitors a local Git repository for new commits (or evaluates a specific commit SHA on demand), extracts the commit diff and surrounding Python AST/function context, generates deterministic `pytest` unit tests via the Google Gemini free tier (behind a pluggable provider interface), executes those tests inside a hardened, network-disabled Docker sandbox, performs at most one bounded self-correction attempt on failure, and writes a structured JSON report per run.
+**Delta Test AI** is an autonomous **Git-Commit AI Unit Testing, Coverage & Security Verification Platform** written in Python. It connects to **local Git repositories, remote GitHub URLs, or uploaded folder/ZIP snapshots**, analyzes real commit diffs and AST context, detects and installs dependencies in an isolated environment, generates behavioral unit tests via Google Gemini, executes them in a hardened Docker sandbox (with isolated temp fallback), measures line-by-line code coverage, performs categorized self-repair, and exports dynamic **PDF, Word (`.docx`), and SARIF v2.1.0** reports.
+
+- **Live Deployment (Render)**: https://deltatest-ai.onrender.com
+- **Custom Subdomain (`is-a.dev`)**: `https://deltatest-ai.is-a.dev` *(pending [is-a-dev/register#65312](https://github.com/is-a-dev/register/pull/65312))*
+
+---
+
+## Key Capabilities
+
+- **Multi-Source Repository Ingestion**: Connect a local Git repo, clone & scan any public/private GitHub HTTPS URL (`repo_sources.py`), or upload a local folder / `.zip` archive with Zip-Slip protection.
+- **11-Stage Execution Lifecycle & Accurate Counting**: Separates `tests_generated`, `tests_collected`, `tests_executed`, and `collection_errors` (`PASSED`, `FAILED`, `BLOCKED`, `TIMED_OUT`, `INFRA_ERROR`) and classifies failure causes accurately.
+- **Dependency Isolation & Framework Detection**: Inspects `requirements.txt`, `pyproject.toml`, `uv.lock`, `poetry.lock`, and `package.json` (`dependency_manager.py`), caches isolated `--prefer-binary` installs, and detects `pytest` / `vitest` / `jest` / `node:test`.
+- **Line-by-Line Coverage & Run Comparison**: Measures real line/module coverage with `coverage.py` (`Coverage Map` tab), compares any two historical runs (`GET /api/compare`), and generates AI Bug-Fix unified diff patches (`POST /api/runs/<id>/suggest-fix`).
+- **Dynamic Reports & CI Integration**: Export multi-page **PDF**, **DOCX**, and **SARIF v2.1.0** reports (`report_exporter.py`), configure per-repo `.deltatest.yml` profiles (`project_profile.py`), and trigger runs via HMAC-SHA256 GitHub webhooks (`POST /api/webhooks/github`).
+- **Integrated Security & Cloudflare Support**: Per-request cryptographic nonce CSP (`'unsafe-eval'` disabled), same-origin CSRF guard, sliding-window rate limiting, SSRF HTTPS/IP guard, JSON prototype-pollution/XSS WAF, static commit secret/sink scanning, and Cloudflare proxy/Zero Trust Access/Turnstile support (`security.py`).
 
 ---
 
@@ -24,21 +38,33 @@ flowchart LR
 DeltaTest AI/
 ├── .env.example              # Environment variable template
 ├── .gitignore
+├── Dockerfile                # Production cloud container (Render / Railway)
 ├── Dockerfile.sandbox        # Lightweight non-root pytest sandbox image
+├── railway.toml              # Railway deployment configuration
+├── render.yaml               # Render Blueprint deployment configuration
+├── deploy/
+│   ├── docker-compose.yml    # App + Cloudflare Tunnel (cloudflared) stack
+│   └── cloudflared-config.example.yml
 ├── pyproject.toml            # Package metadata & delta-test CLI entrypoint
 ├── requirements.txt          # Minimal Python dependencies
 ├── README.md
 ├── src/
 │   └── agent/
 │       ├── __init__.py
-│       ├── config.py         # Typed dataclass config loader (.env)
-│       ├── git_watcher.py    # Commit polling, state file, diff & AST context extraction
-│       ├── test_generator.py # Pluggable LLMProvider + Gemini REST client & 429 backoff
-│       ├── sandbox_runner.py # Docker isolation (--network none, CPU/memory/timeout)
-│       ├── orchestrator.py   # End-to-end pipeline, bounded repair, JSON run reports
-│       ├── ui_server.py      # Zero-dependency local web dashboard (delta-test ui)
-│       └── cli.py            # CLI: watch, run-commit, build-sandbox, ui
-└── tests/                    # Unit tests (mocked LLM & Docker calls + real temp Git repo)
+│       ├── config.py             # Typed dataclass config loader (.env)
+│       ├── dependency_manager.py # Manifest detection & cached isolated pip install
+│       ├── git_watcher.py        # Commit polling, diff & AST context extraction
+│       ├── orchestrator.py       # 11-stage pipeline, repair ledger & reports
+│       ├── project_profile.py    # .deltatest.yml/.json profiles & PR/alert hooks
+│       ├── repo_sources.py       # GitHub URL cloning, branch scan & ZIP upload
+│       ├── report_exporter.py    # Pure stdlib PDF, DOCX & SARIF v2.1.0 exporters
+│       ├── sandbox_runner.py     # Docker isolation + local temp coverage sandbox
+│       ├── security.py           # Nonce CSP, WAF, SSRF/CSRF, rate limit & Cloudflare
+│       ├── test_generator.py     # Gemini LLM provider, shallow gate & bug-fix patch
+│       ├── ui_server.py          # ThreadingHTTPServer REST API & static server
+│       ├── ui_template.py        # Responsive Dark/Light SPA dashboard
+│       └── cli.py                # CLI: watch, run-commit, build-sandbox, ui
+└── tests/                        # 45 automated unit & integration tests
 ```
 
 ---
