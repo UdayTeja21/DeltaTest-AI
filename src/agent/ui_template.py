@@ -704,38 +704,146 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       animation: spinOrbit 0.75s linear infinite;
     }
 
-    /* Enhanced Dynamic 5-Step Pipeline & Progress */
-    .pipe-progress-wrap { margin-bottom: 12px; }
+    /* Enhanced Dynamic 5-Step Pipeline & Modern UI Micro-Animations */
+    .pipe-progress-wrap { margin-bottom: 14px; }
     .pipe-progress-head {
       display: flex; justify-content: space-between; align-items: center;
-      font-size: 11.5px; color: var(--muted); margin-bottom: 5px; font-family: var(--mono);
+      font-size: 11.5px; color: var(--muted); margin-bottom: 7px; font-family: var(--mono);
     }
     .pipe-progress-track {
-      height: 7px; border-radius: 999px; background: #080c14; border: 1px solid var(--border); overflow: hidden;
+      height: 5px; border-radius: 999px; background: rgba(148, 163, 184, 0.14);
+      border: 1px solid var(--border); overflow: hidden; position: relative;
     }
     .pipe-progress-fill {
-      height: 100%; width: 0%; border-radius: 999px;
-      background: linear-gradient(90deg, var(--accent), #a78bfa, #22c55e);
+      height: 100%; width: 0%; border-radius: 999px; position: relative;
+      background: linear-gradient(90deg, #3b82f6, #8b5cf6, #10b981);
       background-size: 200% 100%;
-      transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-      animation: gradientFlow 2s linear infinite;
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.45);
+      transition: width 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+      animation: gradientFlow 2.2s linear infinite;
     }
-    .pipe-progress-fill.error { background: linear-gradient(90deg, #ef4444, #fb7185); }
+    .pipe-progress-fill::after {
+      content: ""; position: absolute; right: 0; top: -2px; bottom: -2px; width: 14px;
+      border-radius: 999px; background: rgba(255, 255, 255, 0.7); filter: blur(3px);
+    }
+    .pipe-progress-fill.error { background: linear-gradient(90deg, #ef4444, #fb7185); box-shadow: 0 0 12px rgba(239, 68, 68, 0.45); }
     @keyframes gradientFlow { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
 
-    .step { position: relative; overflow: hidden; transition: all 0.25s ease; }
-    .step.active { transform: translateY(-2px); box-shadow: 0 6px 18px rgba(79, 140, 255, 0.18); }
+    .stepper { gap: 10px; }
+    .step {
+      position: relative; overflow: hidden;
+      border-radius: 10px; padding: 10px 12px;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.28s ease, background-color 0.25s ease;
+    }
+    .step::before {
+      content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: transparent; transition: background 0.3s ease;
+    }
+    .step.active {
+      transform: translateY(-2px);
+      border-color: rgba(59, 130, 246, 0.7);
+      box-shadow: 0 8px 22px rgba(59, 130, 246, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    .step.active::before { background: linear-gradient(90deg, transparent, #60a5fa, #a78bfa, transparent); }
     .step.active::after {
       content: ""; position: absolute; inset: 0;
-      background: linear-gradient(90deg, transparent, rgba(79, 140, 255, 0.14), transparent);
-      animation: shimmerSlide 1.5s infinite; pointer-events: none;
+      background: linear-gradient(105deg, transparent 20%, rgba(96, 165, 250, 0.16) 50%, transparent 80%);
+      animation: shimmerSlide 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite; pointer-events: none;
     }
-    .step.done { animation: stepPop 0.32s ease-out; }
+    .step.active .dot {
+      animation: beaconRing 1.3s ease-out infinite;
+    }
+    .step.done {
+      border-color: rgba(34, 197, 94, 0.45);
+      box-shadow: 0 4px 14px rgba(34, 197, 94, 0.12);
+      animation: stepPop 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .step.done::before { background: linear-gradient(90deg, rgba(34, 197, 94, 0.25), #22c55e, rgba(34, 197, 94, 0.25)); }
+    .step.repair-active {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 22px rgba(167, 139, 250, 0.22);
+    }
     .step.error { animation: errorShake 0.36s ease-in-out; }
+    @keyframes beaconRing {
+      0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.55); transform: scale(1); }
+      70% { box-shadow: 0 0 0 7px rgba(59, 130, 246, 0); transform: scale(1.15); }
+      100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); transform: scale(1); }
+    }
     @keyframes stepPop {
-      0% { transform: scale(0.95); }
-      55% { transform: scale(1.03); }
-      100% { transform: scale(1); }
+      0% { transform: scale(0.94); opacity: 0.75; }
+      55% { transform: scale(1.03); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .card, .source-card, .live-job.show {
+      animation: fadeIn 0.24s ease-out;
+    }
+    .kpi { transition: background-color 0.2s ease, transform 0.2s ease; }
+    .kpi:hover { background: var(--panel-2); }
+    .chip { transition: transform 0.16s ease, border-color 0.16s ease; }
+    .chip:hover { transform: translateY(-1px); border-color: var(--accent); }
+
+    /* Clean Developer-Friendly Output Area */
+    .verdict-hero {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+      padding: 16px 18px; border-radius: 12px; margin-bottom: 14px;
+      border: 1px solid var(--border); background: var(--panel-hdr);
+    }
+    .verdict-hero.passed { border-color: rgba(34, 197, 94, 0.35); background: linear-gradient(135deg, rgba(34, 197, 94, 0.08), var(--panel-hdr)); }
+    .verdict-hero.failed, .verdict-hero.error { border-color: rgba(239, 68, 68, 0.38); background: linear-gradient(135deg, rgba(239, 68, 68, 0.08), var(--panel-hdr)); }
+    .verdict-title { font-size: 16px; font-weight: 700; color: var(--text); margin: 4px 0 2px; }
+    .verdict-sub { font-size: 12.5px; color: var(--muted); }
+    .mini-stats {
+      display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)); gap: 10px; margin-bottom: 14px;
+    }
+    @media (max-width: 720px) { .mini-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .mini-stat {
+      padding: 10px 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2);
+    }
+    .mini-stat .mk { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+    .mini-stat .mv { font-size: 15px; font-weight: 700; color: var(--text); margin-top: 3px; font-family: var(--mono); }
+    .mini-stat .ms { font-size: 11px; color: var(--muted); margin-top: 3px; line-height: 1.3; }
+    .guide-tip {
+      margin-top: 10px; padding: 9px 12px; border-radius: 8px;
+      background: rgba(59, 130, 246, 0.09); border: 1px solid rgba(59, 130, 246, 0.25);
+      font-size: 12px; color: var(--text); line-height: 1.45;
+    }
+    .guide-tip.warn {
+      background: rgba(245, 158, 11, 0.1); border-color: rgba(245, 158, 11, 0.32);
+    }
+    details.meta-drawer {
+      border: 1px solid var(--border); border-radius: 9px; background: var(--panel-2);
+      padding: 9px 13px; margin-bottom: 14px; font-size: 12.5px;
+    }
+    details.meta-drawer summary {
+      cursor: pointer; font-weight: 600; color: var(--text); user-select: none;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .tc-details { border-bottom: 1px solid var(--border); }
+    .tc-details:last-child { border-bottom: none; }
+    .tc-details summary {
+      list-style: none; cursor: pointer;
+      display: grid; grid-template-columns: 24px 1fr auto auto 20px; gap: 10px; align-items: center;
+      padding: 11px 14px; transition: background 0.14s ease;
+    }
+    .tc-details summary::-webkit-details-marker { display: none; }
+    .tc-details summary:hover { background: rgba(59, 130, 246, 0.06); }
+    .tc-details[open] .col-chev { transform: rotate(180deg); }
+    .col-chev { transition: transform 0.2s ease; }
+    .tc-main { min-width: 0; }
+    .tc-title { font-size: 13px; font-weight: 600; color: var(--text); text-transform: capitalize; }
+    .tc-subfn { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; word-break: break-word; }
+    .tc-expand-body {
+      padding: 10px 14px 12px 48px; background: var(--panel-hdr); border-top: 1px dashed var(--border);
+      font-size: 12px; color: var(--muted); display: grid; gap: 4px;
+    }
+    .cov-line { display: flex; font-family: var(--mono); font-size: 11.5px; line-height: 1.5; padding: 0 10px; }
+    .cov-line.cov-hit { background: rgba(34, 197, 94, 0.14); border-left: 3px solid var(--passed); }
+    .cov-line.cov-miss { background: rgba(239, 68, 68, 0.14); border-left: 3px solid var(--failed); }
+    .cov-line.cov-neutral { border-left: 3px solid transparent; }
+    @media (max-width: 720px) {
+      .tc-details summary { grid-template-columns: 22px 1fr auto 18px; }
+      .tc-details .col-file { display: none; }
+      .tc-expand-body { padding-left: 14px; }
     }
     @keyframes errorShake {
       0%, 100% { transform: translateX(0); }
@@ -1101,13 +1209,16 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <div class="card">
         <div class="card-header">
           <span>Run History</span>
-          <select id="statusFilter">
-            <option value="all">All</option>
-            <option value="passed">Passed</option>
-            <option value="failed">Failed</option>
-            <option value="skipped">Skipped</option>
-            <option value="error">Error</option>
-          </select>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button type="button" id="compareRunsBtn" title="Compare two historical runs" style="padding:4px 9px; font-size:11.5px;">Compare</button>
+            <select id="statusFilter">
+              <option value="all">All</option>
+              <option value="passed">Passed</option>
+              <option value="failed">Failed</option>
+              <option value="skipped">Skipped</option>
+              <option value="error">Error</option>
+            </select>
+          </div>
         </div>
         <div class="filter-bar" style="flex-wrap:wrap;">
           <input id="searchInput" type="search" placeholder="Filter by SHA or commit message..." />
@@ -1124,11 +1235,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
       <div class="card">
         <div class="card-header">
-          <span id="detailTitle">Select a run to inspect</span>
+          <span id="detailTitle" style="min-width:0; flex:1 1 220px; overflow-wrap:anywhere;">Select a run to inspect</span>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button id="copyCodeBtn" style="display:none;">Copy Code <span class="kbd">⌘C</span></button>
             <button id="downloadCodeBtn" style="display:none;">Download .py <span class="kbd">⌘D</span></button>
             <button id="downloadReportBtn" class="primary" style="display:none;">Download Report</button>
+            <button id="downloadSarifBtn" title="Download SARIF v2.1.0 security & test report" style="display:none;">SARIF</button>
+            <button id="copyPrSummaryBtn" title="Copy Markdown summary for GitHub PR" style="display:none;">Copy PR Summary</button>
           </div>
         </div>
         <div class="detail-body" id="detailBody">
@@ -1178,6 +1291,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
   <div id="launchToast" class="launch-toast" role="status" aria-live="polite">
     <span class="launch-spinner"></span>
     <span id="launchToastText">Starting 5-step unit test pipeline...</span>
+  </div>
+
+  <div id="compareModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="compareModalTitle">
+    <div class="modal" style="max-width:580px;">
+      <h3 id="compareModalTitle">Compare Two Historical Runs</h3>
+      <p>Select a baseline run and a target run to inspect regressions, newly fixed tests, coverage delta, and duration delta.</p>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px;">
+        <div><label style="font-size:11px; color:var(--muted); display:block; margin-bottom:4px;">Baseline Run</label><select id="cmpBaseSelect" style="width:100%;"></select></div>
+        <div><label style="font-size:11px; color:var(--muted); display:block; margin-bottom:4px;">Target Run</label><select id="cmpTargetSelect" style="width:100%;"></select></div>
+      </div>
+      <div id="cmpResultBox" style="margin-bottom:12px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" id="closeCompareModalBtn">Close</button>
+        <button type="button" id="runCompareBtn" class="primary">Compare Runs</button>
+      </div>
+    </div>
   </div>
 
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
@@ -1460,9 +1589,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       let token = '';
       try { token = localStorage.getItem('deltatest_api_token') || ''; } catch (_) {}
       const mergedOpts = { ...options };
-      if (token) {
-        mergedOpts.headers = { ...(options.headers || {}), 'X-API-Key': token };
+      const extraHeaders = { ...(options.headers || {}) };
+      if (token) extraHeaders['X-API-Key'] = token;
+      if (state.turnstileToken && String(options.method || 'GET').toUpperCase() === 'POST') {
+        extraHeaders['X-Turnstile-Token'] = state.turnstileToken;
       }
+      if (Object.keys(extraHeaders).length) mergedOpts.headers = extraHeaders;
       const resp = await fetch(url, mergedOpts);
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
@@ -1483,6 +1615,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           let savedTok = '';
           try { savedTok = localStorage.getItem('deltatest_api_token') || ''; } catch (_) {}
           if (!savedTok) openSecurityModal();
+        }
+        if (health.turnstile_site_key && !document.getElementById('cfTurnstileScript')) {
+          let holder = document.getElementById('turnstileWidgetBox');
+          if (!holder) {
+            holder = document.createElement('div');
+            holder.id = 'turnstileWidgetBox';
+            holder.style.marginTop = '8px';
+            document.getElementById('statusBanner').parentElement.insertBefore(holder, document.getElementById('statusBanner'));
+          }
+          const sc = document.createElement('script');
+          sc.id = 'cfTurnstileScript';
+          sc.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js';
+          sc.async = true;
+          sc.defer = true;
+          window.onDeltaTurnstileSuccess = (tok) => { state.turnstileToken = tok; };
+          holder.innerHTML = `<div class="cf-turnstile" data-sitekey="${escapeHtml(health.turnstile_site_key)}" data-callback="onDeltaTurnstileSuccess"></div>`;
+          document.head.appendChild(sc);
         }
       } catch (err) {
         document.getElementById('envMeta').textContent = `Error: ${err.message}`;
@@ -1850,9 +1999,75 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       }
     }
 
-    function renderTestCasesTable(cases) {
+    function resolveCaseTargetFile(testName, targetFiles, fallbackFile) {
+      const files = Array.isArray(targetFiles) ? targetFiles.filter(Boolean) : [];
+      if (!files.length) return fallbackFile || '';
+      if (files.length === 1) return files[0];
+      const lowerName = String(testName || '').toLowerCase();
+      const matched = files.find(f => {
+        const base = f.split('/').pop().split('.')[0].toLowerCase();
+        return base && lowerName.includes(base);
+      });
+      return matched || `${files[0]} (+${files.length - 1} more)`;
+    }
+
+    function explainRunOutcome(d, pt, counts, testsGen, testsExec, collErrs) {
+      const combined = `${d.stdout || ''}\n${d.stderr || ''}\n${d.error || ''}`;
+      const modMatch = combined.match(/No module named ['"]([^'"]+)['"]/i);
+      const depInfo = d.dependency_report || {};
+      const passed = counts.passed || 0;
+      const failed = counts.failed || 0;
+
+      if (modMatch || d.failure_category === 'dependency_installation_failure' || (depInfo.status === 'failed' && collErrs > 0)) {
+        const missingPkg = modMatch ? modMatch[1] : 'a required package';
+        return {
+          badgeText: 'SETUP NEEDED',
+          headline: `Missing Library: '${missingPkg}'`,
+          summary: `AI wrote ${testsGen} test(s) for your code, but Python stopped before running them because '${missingPkg}' is not installed here.`,
+          tip: `Tip for fixing: Add '${missingPkg}' to your requirements.txt (or check if your pip install had an error) and run again. Click "Failure / Collection Traceback" below to see the exact import line.`,
+          tipKind: 'warn',
+        };
+      }
+      if (collErrs > 0 && testsExec === 0) {
+        return {
+          badgeText: 'COULD NOT START',
+          headline: `Tests Could Not Load (${collErrs} setup error)`,
+          summary: `AI generated ${testsGen} test(s), but an import or syntax problem prevented pytest from starting the run.`,
+          tip: `Tip: Open the red traceback box below to see which file or import failed to load.`,
+          tipKind: 'warn',
+        };
+      }
+      if (testsExec > 0 && failed === 0) {
+        return {
+          badgeText: 'ALL PASSED',
+          headline: `All ${passed} Test${passed === 1 ? '' : 's'} Passed (100%)`,
+          summary: `Every test ran cleanly against your commit's code with zero failures.`,
+          tip: '',
+          tipKind: '',
+        };
+      }
+      if (testsExec > 0 && failed > 0) {
+        return {
+          badgeText: `${failed} FAILED`,
+          headline: `${failed} of ${testsExec} Tests Found an Issue`,
+          summary: `${passed} test(s) passed and ${failed} failed. This usually means the code returned a different result than the test expected.`,
+          tip: `Tip: Check the red failure details below or click Download Report to inspect expected vs actual values.`,
+          tipKind: 'warn',
+        };
+      }
+      return {
+        badgeText: String(d.status || 'INFO').toUpperCase(),
+        headline: d.status === 'skipped' ? 'No Code Changes to Test' : 'No Tests Executed',
+        summary: d.skip_reason || d.error || `Evaluated commit ${d.short_sha}.`,
+        tip: '',
+        tipKind: '',
+      };
+    }
+
+    function renderTestCasesTable(cases, targetFiles) {
       const q = state.tcSearch.trim().toLowerCase();
       const filtered = cases.filter(c => {
+        const displayFile = resolveCaseTargetFile(c.name, targetFiles, c.file);
         if (state.tcStatusFilter !== 'all') {
           if (state.tcStatusFilter === 'failed') {
             if (c.status !== 'failed' && c.status !== 'error') return false;
@@ -1861,7 +2076,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           }
         }
         if (q) {
-          const hay = `${c.name} ${c.file} ${c.status}`.toLowerCase();
+          const hay = `${c.name} ${displayFile} ${c.status}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -1873,17 +2088,30 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <div class="test-table">
           ${filtered.map(c => {
             const st = String(c.status || '').toLowerCase();
+            const isCollErr = String(c.name || '').startsWith('Collection error:');
             const glyph = st === 'passed' ? '✓' : st === 'skipped' ? '—' : '✕';
-            const fileInfo = c.progress ? `${c.file} · ${c.progress}` : c.file;
+            const displayFile = resolveCaseTargetFile(c.name, targetFiles, c.file);
+            const titleTxt = isCollErr ? 'Could not start tests (Import / Library Problem)' : prettifyTestName(c.name);
+            const subTxt = isCollErr ? 'Pytest stopped while loading the test file — see red traceback below' : c.name;
+            const badgeTxt = isCollErr ? 'setup error' : st;
             return `
-              <div class="test-row">
-                <span class="tc-icon ${escapeHtml(st)}">${glyph}</span>
-                <div class="test-fn">${escapeHtml(c.name)}</div>
-                <div><span class="badge ${escapeHtml(st)}">${escapeHtml(st)}</span></div>
-                <div class="col-file">${escapeHtml(fileInfo)}</div>
-                <div class="test-pretty" title="${escapeHtml(prettifyTestName(c.name))}">${escapeHtml(prettifyTestName(c.name))}</div>
-                <span class="col-chev">⌄</span>
-              </div>
+              <details class="tc-details">
+                <summary>
+                  <span class="tc-icon ${escapeHtml(st)}">${glyph}</span>
+                  <div class="tc-main">
+                    <div class="tc-title">${escapeHtml(titleTxt)}</div>
+                    <div class="tc-subfn">${escapeHtml(subTxt)}</div>
+                  </div>
+                  <div class="col-file" title="${escapeHtml(displayFile)}">${escapeHtml(displayFile)}</div>
+                  <div><span class="badge ${escapeHtml(st)}">${escapeHtml(badgeTxt)}</span></div>
+                  <span class="col-chev">⌄</span>
+                </summary>
+                <div class="tc-expand-body">
+                  <div><strong style="color:var(--text);">Target File:</strong> <code>${escapeHtml(displayFile || '-')}</code></div>
+                  <div><strong style="color:var(--text);">Test ID:</strong> <code>${escapeHtml(c.nodeid || c.name)}</code></div>
+                  <div><strong style="color:var(--text);">What happened:</strong> ${isCollErr ? 'A required package or import failed while loading this test suite.' : `Test finished with status ${escapeHtml(st.toUpperCase())}.`}</div>
+                </div>
+              </details>
             `;
           }).join('')}
         </div>
@@ -1898,22 +2126,48 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const passed = counts.passed || 0;
       const failed = (counts.failed || 0) + (counts.error || 0);
       const skippedCount = counts.skipped || 0;
-      const passPct = total > 0 ? Math.round((passed / total) * 100) : 0;
-      const failPct = total > 0 ? Math.round((failed / total) * 100) : 0;
+      const testsGen = d.tests_generated_count || pt.tests_generated || total;
+      const testsCol = pt.tests_collected !== undefined ? pt.tests_collected : total;
+      const testsExec = pt.tests_executed !== undefined ? pt.tests_executed : (passed + failed + skippedCount);
+      const collErrs = pt.collection_errors || 0;
+      const execStatus = d.execution_status || pt.execution_status || String(d.status || '').toUpperCase();
+      const failureCat = d.failure_category && d.failure_category !== 'none' ? d.failure_category : '';
+      const depInfo = d.dependency_report || {};
+      const depLabel = depInfo.package_manager && depInfo.package_manager !== 'none'
+        ? `${depInfo.package_manager} (${depInfo.status || 'none'})`
+        : 'none';
+      const covInfo = d.coverage_report || {};
+      const covLabel = covInfo.measured
+        ? `${covInfo.line_coverage_pct}% (${covInfo.covered_lines}/${covInfo.num_statements} lines)`
+        : 'Not measured';
+      const passPct = testsExec > 0 ? Math.round((passed / testsExec) * 100) : 0;
+      const failPct = testsExec > 0 ? Math.round((failed / testsExec) * 100) : 0;
+
+      const verdict = explainRunOutcome(d, pt, counts, testsGen, testsExec, collErrs);
+      const depStatusText = depInfo.status === 'installed' ? 'Installed' : depInfo.status === 'cached' ? 'Ready (Cached)' : depInfo.status === 'failed' ? 'Failed' : 'Not Needed';
+      const depSubText = depInfo.status === 'failed' ? 'Package install error' : depInfo.package_manager && depInfo.package_manager !== 'none' ? `Via ${depInfo.package_manager}` : 'No extra libs';
+      const covShort = covInfo.measured ? `${covInfo.line_coverage_pct}%` : '—';
+      const covSub = covInfo.measured ? `${covInfo.covered_lines}/${covInfo.num_statements} lines` : 'Measured on pass';
+
+      const stagesDrawer = (d.lifecycle_stages && d.lifecycle_stages.length)
+        ? `<details class="meta-drawer" style="margin-top:12px;">
+            <summary><span>How This Run Progressed (${d.lifecycle_stages.length} steps)</span><span style="font-size:11px; color:var(--muted);">Click to inspect</span></summary>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:10px;">${d.lifecycle_stages.map(s =>
+              `<span class="badge ${s.status === 'passed' ? 'passed' : s.status === 'failed' ? 'failed' : 'skipped'}" title="${escapeHtml(s.detail || '')}">${escapeHtml(s.step)}. ${escapeHtml(s.name)} (${escapeHtml(s.duration_seconds)}s)</span>`
+            ).join('')}</div>
+          </details>`
+        : '';
 
       const summaryHtml = `
-        <div class="summary-strip">
-          <div>
-            <div class="suite-title">
-              <span class="badge ${escapeHtml(d.status)}">${escapeHtml(d.status)}</span>
-              <span>${total > 0 ? `${passed} / ${total} Unit Tests Passed (${passPct}%${passPct === 100 ? ' · 100% Match' : ''})` : 'No pytest cases collected'}</span>
+        <div class="verdict-hero ${escapeHtml(d.status)}">
+          <div style="flex:1 1 320px; min-width:0;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="badge ${escapeHtml(d.status)}">${escapeHtml(verdict.badgeText)}</span>
               ${d.security_status ? `<span class="badge ${d.security_status === 'clean' ? 'passed' : 'skipped'}">${d.security_status === 'clean' ? '🛡️ Security Clean' : `⚠️ ${(d.security_findings || []).length} Security Alert(s)`}</span>` : ''}
             </div>
-            <div style="font-size:12px; color:var(--muted); margin-top:4px;">
-              ${pt.pytest_duration ? `Pytest runtime: ${escapeHtml(pt.pytest_duration)} · ` : ''}
-              Sandbox total: ${escapeHtml(d.duration_seconds)}s · Attempts: ${escapeHtml(d.attempts)}
-              ${d.repair_attempted ? ' · Self-correction applied (1/1)' : ''}
-            </div>
+            <div class="verdict-title">${escapeHtml(verdict.headline)}</div>
+            <div class="verdict-sub">${escapeHtml(verdict.summary)}</div>
+            ${verdict.tip ? `<div class="guide-tip ${escapeHtml(verdict.tipKind)}">${escapeHtml(verdict.tip)}</div>` : ''}
           </div>
           <div class="progress-wrap">
             <div class="progress-bar">
@@ -1922,6 +2176,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
             <div class="progress-caption">${passed} passed · ${failed} failed · ${skippedCount} skipped</div>
           </div>
+        </div>
+        <div class="mini-stats">
+          <div class="mini-stat"><div class="mk">Tests Ran</div><div class="mv">${testsExec} of ${testsGen}</div><div class="ms">${testsGen > testsExec ? `${testsGen - testsExec} waiting / blocked` : 'All generated ran'}</div></div>
+          <div class="mini-stat"><div class="mk">Code Covered</div><div class="mv">${escapeHtml(covShort)}</div><div class="ms">${escapeHtml(covSub)}</div></div>
+          <div class="mini-stat"><div class="mk">Packages</div><div class="mv">${escapeHtml(depStatusText)}</div><div class="ms">${escapeHtml(depSubText)}</div></div>
+          <div class="mini-stat"><div class="mk">Time Taken</div><div class="mv">${escapeHtml(d.duration_seconds)}s</div><div class="ms">Setup + testing</div></div>
         </div>
       `;
 
@@ -1940,21 +2200,21 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
             <input id="tcSearchInput" type="search" placeholder="Search test case..." value="${escapeHtml(state.tcSearch)}" style="min-width:190px;" />
           </div>
-          <div id="tcTableContainer">${renderTestCasesTable(cases)}</div>
+          <div id="tcTableContainer">${renderTestCasesTable(cases, d.target_files)}</div>
         `;
       } else if (d.status !== 'skipped') {
         tableSectionHtml = `<pre class="raw">${escapeHtml(d.stdout || d.stderr || '(no test cases reported)')}</pre>`;
       }
 
       const failBlock = pt.failures_block
-        ? `<div class="failure-box"><div class="failure-title">Failure / Collection Traceback</div><pre class="raw">${escapeHtml(pt.failures_block)}</pre></div>`
+        ? `<div class="failure-box"><div class="failure-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"><span>Failure / Collection Traceback</span><button type="button" id="suggestFixBtn" style="padding:4px 10px; font-size:11.5px;">🤖 Suggest Source Bug-Fix Patch</button></div><pre class="raw">${escapeHtml(pt.failures_block)}</pre><div id="suggestFixOut" style="margin-top:8px;"></div></div>`
         : '';
 
       const warnBlock = pt.warnings_count > 0 && pt.warnings_block
         ? `<details class="warn-box"><summary>${pt.warnings_count} pytest warning(s) from target repo (click to expand)</summary><pre class="raw" style="margin-top:8px;">${escapeHtml(pt.warnings_block)}</pre></details>`
         : '';
 
-      return summaryHtml + tableSectionHtml + failBlock + warnBlock;
+      return summaryHtml + tableSectionHtml + failBlock + warnBlock + stagesDrawer;
     }
 
     async function renderDetail() {
@@ -1967,6 +2227,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       document.getElementById('copyCodeBtn').style.display = hasCode ? 'inline-block' : 'none';
       document.getElementById('downloadCodeBtn').style.display = hasCode ? 'inline-block' : 'none';
       document.getElementById('downloadReportBtn').style.display = 'inline-block';
+      document.getElementById('downloadSarifBtn').style.display = 'inline-block';
+      document.getElementById('copyPrSummaryBtn').style.display = 'inline-block';
 
       const filesHtml = (d.target_files || []).length
         ? `<div class="file-chips">${d.target_files.map(f => `<span class="chip">📄 ${escapeHtml(f)}</span>`).join('')}</div>`
@@ -1989,6 +2251,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           : '<div class="empty">No test file generated for this run.</div>';
       } else if (state.activeTab === 'diff') {
         bodyTabHtml = '<div class="empty">Loading commit diff...</div>';
+      } else if (state.activeTab === 'coverage') {
+        const cov = d.coverage_report || {};
+        const mods = cov.modules || [];
+        if (!cov.measured || !mods.length) {
+          bodyTabHtml = '<div class="empty">Coverage: Not measured for this run (execute a Python suite with coverage.py enabled to view line-by-line highlights).</div>';
+        } else {
+          bodyTabHtml = `
+            <div style="margin-bottom:10px; font-size:12.5px; color:var(--muted);">
+              Click any module below to inspect green (covered) vs red (uncovered) source lines:
+            </div>
+            <div class="file-chips" style="margin-bottom:12px;">
+              ${mods.map(m => `<button type="button" class="chip cov-mod-btn" data-cov-file="${escapeHtml(m.file)}">📄 ${escapeHtml(m.file)} (${escapeHtml(m.percent)}%)</button>`).join('')}
+            </div>
+            <div id="covLinesBox" class="code-wrap"><div class="empty">Select a module above to inspect line coverage.</div></div>
+          `;
+        }
       } else {
         const combined = [d.stdout, d.stderr].filter(Boolean).join('\\n--- STDERR ---\\n');
         bodyTabHtml = `
@@ -2010,23 +2288,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
       document.getElementById('detailBody').innerHTML = `
         ${extraNote}
-        <div class="detail-meta">
-          <div>
-            <span class="k">Commit SHA</span>
-            <span class="v" style="display:flex; align-items:center; gap:6px;">
-              <span>${escapeHtml(d.commit_sha)}</span>
-              <button type="button" id="copyShaInlineBtn" title="Copy SHA" style="padding:1px 5px; font-size:10.5px;">⧉</button>
-            </span>
-          </div>
-          <div><span class="k">Source</span><span class="v">${escapeHtml(d.source_label || 'local')}</span></div>
-          <div><span class="k">Generated Suite</span><span class="v">${escapeHtml(d.generated_test_path || '-')}</span></div>
-          <div><span class="k">Report JSON</span><span class="v">${escapeHtml(d.report_path || '-')}</span></div>
-          <div><span class="k">Exit Code</span><span class="v">${exitHtml}</span></div>
-        </div>
         ${filesHtml}
-        ${rationaleHtml}
+        <details class="meta-drawer">
+          <summary><span>Technical Run Metadata &amp; Commit Details (${escapeHtml(d.short_sha)})</span><span style="font-size:11px; color:var(--muted);">Exit Code: ${exitHtml}</span></summary>
+          <div class="detail-meta" style="margin-top:10px; margin-bottom:0;">
+            <div>
+              <span class="k">Commit SHA</span>
+              <span class="v" style="display:flex; align-items:center; gap:6px;">
+                <span>${escapeHtml(d.commit_sha)}</span>
+                <button type="button" id="copyShaInlineBtn" title="Copy SHA" style="padding:1px 5px; font-size:10.5px;">⧉</button>
+              </span>
+            </div>
+            <div><span class="k">Source</span><span class="v">${escapeHtml(d.source_label || 'local')}</span></div>
+            <div><span class="k">Generated Suite</span><span class="v">${escapeHtml(d.generated_test_path || '-')}</span></div>
+            <div><span class="k">Report JSON</span><span class="v">${escapeHtml(d.report_path || '-')}</span></div>
+            <div><span class="k">Exit Code</span><span class="v">${exitHtml}</span></div>
+          </div>
+        </details>
         <div class="tabs">
           <button class="tab-btn ${state.activeTab === 'tests' ? 'active' : ''}" data-tab="tests">${resultsTabLabel}</button>
+          <button class="tab-btn ${state.activeTab === 'coverage' ? 'active' : ''}" data-tab="coverage">Coverage Map</button>
           <button class="tab-btn ${state.activeTab === 'code' ? 'active' : ''}" data-tab="code">Generated Tests (.py)</button>
           <button class="tab-btn ${state.activeTab === 'diff' ? 'active' : ''}" data-tab="diff">Commit Diff</button>
           <button class="tab-btn ${state.activeTab === 'raw' ? 'active' : ''}" data-tab="raw">Raw Console &amp; JSON</button>
@@ -2057,7 +2338,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           state.tcStatusFilter = pill.dataset.tcFilter;
           document.querySelectorAll('[data-tc-filter]').forEach(p => p.classList.toggle('active', p === pill));
           const container = document.getElementById('tcTableContainer');
-          if (container) container.innerHTML = renderTestCasesTable((d.parsed_tests && d.parsed_tests.cases) || []);
+          if (container) container.innerHTML = renderTestCasesTable((d.parsed_tests && d.parsed_tests.cases) || [], d.target_files);
         };
       });
       const tcSearchEl = document.getElementById('tcSearchInput');
@@ -2065,7 +2346,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         tcSearchEl.oninput = (ev) => {
           state.tcSearch = ev.target.value;
           const container = document.getElementById('tcTableContainer');
-          if (container) container.innerHTML = renderTestCasesTable((d.parsed_tests && d.parsed_tests.cases) || []);
+          if (container) container.innerHTML = renderTestCasesTable((d.parsed_tests && d.parsed_tests.cases) || [], d.target_files);
         };
       }
 
@@ -2081,14 +2362,74 @@ DASHBOARD_HTML = """<!DOCTYPE html>
           }
         }
       }
+
+      document.querySelectorAll('.cov-mod-btn').forEach(btn => {
+        btn.onclick = async () => {
+          const fpath = btn.dataset.covFile;
+          const box = document.getElementById('covLinesBox');
+          if (!box || !fpath) return;
+          box.innerHTML = '<div class="empty">Loading line coverage...</div>';
+          try {
+            const covRes = await fetchJson(`/api/runs/${encodeURIComponent(d.run_id)}/coverage?file=${encodeURIComponent(fpath)}`);
+            const lines = covRes.lines || [];
+            box.innerHTML = lines.length
+              ? lines.map(l => `<div class="cov-line cov-${l.cov === 'covered' ? 'hit' : (l.cov === 'uncovered' ? 'miss' : 'neutral')}"><span class="ln">${l.line}</span><span class="src">${escapeHtml(l.text)}</span></div>`).join('')
+              : '<div class="empty">Source lines unavailable in current workspace.</div>';
+          } catch (err) {
+            box.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
+          }
+        };
+      });
+
+      const fixBtn = document.getElementById('suggestFixBtn');
+      if (fixBtn) {
+        fixBtn.onclick = async () => {
+          const outEl = document.getElementById('suggestFixOut');
+          fixBtn.disabled = true;
+          fixBtn.textContent = 'Analyzing bug...';
+          try {
+            const res = await fetchJson(`/api/runs/${encodeURIComponent(d.run_id)}/suggest-fix`, { method: 'POST', body: '{}' });
+            outEl.innerHTML = `<div style="padding:10px; border-radius:8px; background:var(--panel-2); border:1px solid var(--border);"><strong>AI Root Cause (${escapeHtml(res.confidence || 'medium')}):</strong> ${escapeHtml(res.root_cause || '')}<pre class="raw" style="margin-top:8px;">${escapeHtml(res.patch || '')}</pre></div>`;
+            showActionPopup('Bug-Fix Patch Ready', 'Generated suggested diff patch', 'success');
+          } catch (err) {
+            outEl.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
+          } finally {
+            fixBtn.disabled = false;
+            fixBtn.textContent = '🤖 Suggest Source Bug-Fix Patch';
+          }
+        };
+      }
     }
+
+    let _stepperJobId = null;
+    let _visualStepIdx = 0;
+    let _stepperTimer = null;
+    let _lastJobSnapshot = null;
 
     function updateStepper(job) {
       const order = ['diff', 'gen', 'sandbox', 'repair', 'done'];
-      const effectiveStage = job.status === 'error' ? (job.failed_stage || job.stage || 'sandbox') : job.stage;
-      const currentIdx = order.indexOf(effectiveStage);
-      const isSkippedCommit = Boolean(job.report && job.report.status === 'skipped' && job.stage === 'done');
-      const isErrorJob = job.status === 'error';
+      if (job.job_id && job.job_id !== _stepperJobId) {
+        _stepperJobId = job.job_id;
+        _visualStepIdx = 0;
+        if (_stepperTimer) { clearTimeout(_stepperTimer); _stepperTimer = null; }
+      }
+      _lastJobSnapshot = job;
+
+      const rawEffective = job.status === 'error' ? (job.failed_stage || job.stage || 'sandbox') : job.stage;
+      const targetIdx = Math.max(0, order.indexOf(rawEffective));
+      if (targetIdx > _visualStepIdx) {
+        _visualStepIdx += 1;
+        if (_visualStepIdx < targetIdx && !_stepperTimer) {
+          _stepperTimer = setTimeout(() => {
+            _stepperTimer = null;
+            if (_lastJobSnapshot) updateStepper(_lastJobSnapshot);
+          }, 260);
+        }
+      }
+      const effectiveStage = order[_visualStepIdx] || rawEffective;
+      const currentIdx = _visualStepIdx;
+      const isSkippedCommit = Boolean(job.report && job.report.status === 'skipped' && effectiveStage === 'done');
+      const isErrorJob = job.status === 'error' && effectiveStage === rawEffective;
 
       const pctMap = { queued: 8, diff: 20, gen: 45, sandbox: 68, repair: 85, done: 100, error: 68 };
       const pct = pctMap[effectiveStage] ?? 15;
@@ -2662,15 +3003,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       const d = state.currentDetail;
       if (!d) return;
       const includeCode = document.getElementById('includeCodeReportChk').checked ? '1' : '0';
+      const tsSlug = (d.run_id && d.run_id.split('_')[1]) || new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+      const fname = `deltatest_report_${d.short_sha}_${tsSlug}.${format}`;
       const url = `/api/runs/${encodeURIComponent(d.run_id)}/report?format=${encodeURIComponent(format)}&include_code=${includeCode}`;
       const a = document.createElement('a');
       a.href = url;
-      a.download = `unit_test_report_${d.short_sha}.${format}`;
+      a.download = fname;
       document.body.appendChild(a);
       a.click();
       a.remove();
       closeReportModal();
-      showActionPopup(`Downloading ${format.toUpperCase()} Report`, `unit_test_report_${d.short_sha}.${format}`, 'success');
+      showActionPopup(`Downloading ${format.toUpperCase()} Report`, fname, 'success');
     }
 
     async function openSecurityModal() {
@@ -2718,6 +3061,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     };
 
     document.getElementById('securityBtn').onclick = openSecurityModal;
+    document.getElementById('compareRunsBtn').onclick = () => {
+      const runs = getVisibleRuns();
+      const bSel = document.getElementById('cmpBaseSelect');
+      const tSel = document.getElementById('cmpTargetSelect');
+      const opts = runs.map(r => `<option value="${escapeHtml(r.run_id)}">${escapeHtml(r.short_sha)} — ${escapeHtml(r.status)} (${escapeHtml(r.run_id)})</option>`).join('');
+      bSel.innerHTML = opts;
+      tSel.innerHTML = opts;
+      if (runs.length > 1) {
+        tSel.selectedIndex = 0;
+        bSel.selectedIndex = 1;
+      }
+      document.getElementById('cmpResultBox').innerHTML = '<div class="empty">Click "Compare Runs" to view diff & regressions.</div>';
+      document.getElementById('compareModal').classList.add('show');
+    };
+    document.getElementById('closeCompareModalBtn').onclick = () => document.getElementById('compareModal').classList.remove('show');
+    document.getElementById('runCompareBtn').onclick = async () => {
+      const bId = document.getElementById('cmpBaseSelect').value;
+      const tId = document.getElementById('cmpTargetSelect').value;
+      const box = document.getElementById('cmpResultBox');
+      if (!bId || !tId) return;
+      box.innerHTML = '<div class="empty">Comparing runs...</div>';
+      try {
+        const cmp = await fetchJson(`/api/compare?base=${encodeURIComponent(bId)}&target=${encodeURIComponent(tId)}`);
+        box.innerHTML = `
+          <div class="sec-grid">
+            <div class="sec-row"><strong>Pass Rate Change</strong><span class="badge ${cmp.pass_rate_delta >= 0 ? 'passed' : 'failed'}">${cmp.pass_rate_delta >= 0 ? '+' : ''}${cmp.pass_rate_delta}%</span></div>
+            <div class="sec-row"><strong>Duration Change</strong><span class="badge skipped">${cmp.duration_delta_seconds >= 0 ? '+' : ''}${cmp.duration_delta_seconds}s</span></div>
+            <div class="sec-row"><strong>Coverage Delta</strong><span class="badge passed">${cmp.coverage_delta_pct !== null ? `${cmp.coverage_delta_pct}%` : 'Not measured'}</span></div>
+            <div class="sec-row"><strong>Newly Failing Tests</strong><span class="badge ${(cmp.newly_failing || []).length ? 'failed' : 'passed'}">${(cmp.newly_failing || []).length ? cmp.newly_failing.join(', ') : 'None'}</span></div>
+            <div class="sec-row"><strong>Newly Fixed Tests</strong><span class="badge passed">${(cmp.newly_passing || []).length ? cmp.newly_passing.join(', ') : 'None'}</span></div>
+          </div>
+        `;
+      } catch (err) {
+        box.innerHTML = `<div class="empty">${escapeHtml(err.message)}</div>`;
+      }
+    };
     document.getElementById('closeSecurityModalBtn').onclick = closeSecurityModal;
     document.getElementById('securityModal').onclick = (e) => {
       if (e.target.id === 'securityModal') closeSecurityModal();
@@ -2739,6 +3118,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     };
 
     document.getElementById('downloadReportBtn').onclick = openReportModal;
+    document.getElementById('downloadSarifBtn').onclick = () => triggerReportDownload('sarif');
+    document.getElementById('copyPrSummaryBtn').onclick = async () => {
+      const d = state.currentDetail;
+      if (!d) return;
+      const pt = d.parsed_tests || {};
+      const counts = pt.counts || {};
+      const md = [
+        `### Delta Test AI Report — \\`${d.short_sha}\\``,
+        `- **Status:** \\`${d.execution_status || String(d.status || '').toUpperCase()}\\``,
+        `- **Tests:** ${counts.passed || 0} passed · ${counts.failed || 0} failed · ${counts.skipped || 0} skipped`,
+        `- **Security:** \\`${d.security_status || 'clean'}\\` · **Duration:** \\`${d.duration_seconds}s\\``,
+      ].join('\\n');
+      try {
+        await navigator.clipboard.writeText(md);
+        showActionPopup('PR Summary Copied', `Copied Markdown summary for ${d.short_sha}`, 'success');
+      } catch (_) {}
+    };
     document.getElementById('closeReportModalBtn').onclick = closeReportModal;
     document.getElementById('downloadDocxBtn').onclick = () => triggerReportDownload('docx');
     document.getElementById('downloadPdfBtn').onclick = () => triggerReportDownload('pdf');

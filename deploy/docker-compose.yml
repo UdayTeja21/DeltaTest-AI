@@ -1,0 +1,32 @@
+services:
+  delta-test-ai:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: delta-test-ai:latest
+    container_name: delta-test-ai
+    ports:
+      - "127.0.0.1:8765:8765"
+    env_file:
+      - ../.env
+    environment:
+      - TRUST_PROXY_HEADERS=true
+      - CF_ACCESS_REQUIRED=${CF_ACCESS_REQUIRED:-false}
+      - TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-}
+      - TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY:-}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
+    volumes:
+      - ../runs:/app/runs
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: delta-test-cloudflared
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    volumes:
+      - ./cloudflared-config.example.yml:/etc/cloudflared/config.yml:ro
+    depends_on:
+      - delta-test-ai
+    profiles:
+      - cloudflare

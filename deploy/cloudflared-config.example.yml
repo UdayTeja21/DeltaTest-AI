@@ -1,0 +1,14 @@
+# Cloudflare Tunnel (cloudflared) Example Configuration for Delta Test AI
+# Usage:
+#   cloudflared tunnel --config deploy/cloudflared-config.yml run delta-test-ai
+
+tunnel: delta-test-ai
+credentials-file: /root/.cloudflared/delta-test-ai.json
+
+ingress:
+  - hostname: deltatest.example.com
+    service: http://delta-test-ai:8765
+    originRequest:
+      noTLSVerify: true
+      connectTimeout: 30s
+  - service: http_status:404

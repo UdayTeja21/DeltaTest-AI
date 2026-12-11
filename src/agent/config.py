@@ -59,6 +59,7 @@ class AgentConfig:
     cf_access_required: bool = False
     turnstile_site_key: str = ""
     turnstile_secret_key: str = ""
+    github_webhook_secret: str = ""
 
     @property
     def generated_tests_dir(self) -> Path:
@@ -147,6 +148,7 @@ class AgentConfig:
         cf_access_required = get_env("CF_ACCESS_REQUIRED", "false").strip().lower() in {"1", "true", "yes"}
         turnstile_site_key = get_env("TURNSTILE_SITE_KEY", "").strip()
         turnstile_secret_key = get_env("TURNSTILE_SECRET_KEY", "").strip()
+        github_webhook_secret = get_env("GITHUB_WEBHOOK_SECRET", "").strip()
 
         config = cls(
             gemini_api_key=api_key,
@@ -171,6 +173,7 @@ class AgentConfig:
             cf_access_required=cf_access_required,
             turnstile_site_key=turnstile_site_key,
             turnstile_secret_key=turnstile_secret_key,
+            github_webhook_secret=github_webhook_secret,
         )
         config.validate(require_api_key=require_api_key)
         return config

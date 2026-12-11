@@ -26,7 +26,7 @@ Rules:
 2. Cover normal behavior, boundary conditions, and edge/error cases for the modified functions or classes.
 3. Keep tests 100% deterministic: avoid real network calls, wall-clock flakiness, or non-deterministic randomness (use pytest monkeypatch/unittest.mock if needed).
 4. Assume pytest runs inside an isolated container or temp workspace rooted at the repository root (with PYTHONPATH including repo root and src/). Import Python target modules using their repository import path (e.g., if file is src/pkg/mod.py, import pkg.mod; if pkg/mod.py, import pkg.mod).
-5. If any target files are non-Python (e.g., .ts, .tsx, .js, .jsx, .json, .html, .css, .md), write pytest verification tests that inspect those files from Path('.') using pathlib, json, or re to validate structure, expected symbols/exports, and diff invariants.
+5. Never rely on trivial file-existence or non-empty-content checks when source code or a diff is provided. Inspect the actual exported functions, classes, API endpoints, request/response handling, headers, error paths, and boundary conditions, and write meaningful functional/behavioral assertions (executing via Node/subprocess if JS/TS, or direct Python imports for Python).
 6. Return ONLY a JSON object with this exact schema:
 {
   "target_files": ["path/to/file.py"],
@@ -248,6 +248,30 @@ def build_repair_prompt(
     )
 
 
+def _is_shallow_test_suite(code: str, targets: list[str]) -> bool:
+    """Return True if a Python-targeting test suite only checks file existence/text without importing target modules."""
+    has_python_target = any(t.lower().endswith(".py") for t in targets)
+    if not has_python_target:
+        return False
+    low = code.lower()
+    has_shallow_markers = (".exists()" in low or ".is_file()" in low or "read_text(" in low)
+    # Check for imports beyond stdlib/pytest
+    stdlib_only = {"pytest", "pathlib", "os", "sys", "re", "json", "ast", "unittest", "typing"}
+    imported_modules: set[str] = set()
+    try:
+        tree = ast.parse(code)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported_modules.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported_modules.add(node.module.split(".")[0])
+    except SyntaxError:
+        return False
+    app_imports = imported_modules - stdlib_only
+    return has_shallow_markers and not app_imports
+
+
 def parse_llm_response(
     raw_text: str,
     default_targets: list[str],
@@ -285,6 +309,12 @@ def parse_llm_response(
             f"Generated test code has invalid Python syntax at line {exc.lineno}: {exc.msg}",
             raw_code=code,
         ) from exc
+
+    if _is_shallow_test_suite(code, targets):
+        raise InvalidGeneratedCodeError(
+            "Generated tests only perform shallow file-existence or string-matching checks without importing or executing target behaviour.",
+            raw_code=code,
+        )
 
     return GeneratedTests(
         test_code=code.rstrip() + "\n",
@@ -357,3 +387,45 @@ class TestGenerator:
         user_prompt = build_repair_prompt(commit, previous, failure_output)
         raw = self.provider.generate(SYSTEM_PROMPT, user_prompt)
         return parse_llm_response(raw, commit.testable_files, commit.short_sha)
+
+    def suggest_source_patch(
+        self,
+        commit: CommitContext,
+        failure_output: str,
+    ) -> dict[str, str]:
+        """Generate an AI root-cause diagnosis and unified diff patch for failing application code."""
+        sys_prompt = (
+            "You are Delta Test AI Bug-Fix Engineer. Analyze the commit code and real test failure traceback "
+            "and return ONLY valid JSON: {\"root_cause\": \"...\", \"confidence\": \"high|medium|low\", \"patch\": \"unified diff string\"}."
+        )
+        files_ctx = "\n\n".join(
+            f"### {cf.path}\n```\n{cf.context[:3000]}\n```"
+            for cf in commit.changed_files
+            if cf.is_testable and cf.context
+        )
+        user_prompt = (
+            f"Commit {commit.short_sha}: {commit.message}\n\n"
+            f"Failing Output:\n```\n{failure_output[:3500]}\n```\n\n"
+            f"Source Files:\n{files_ctx or '(no source context)'}"
+        )
+        raw = self.provider.generate(sys_prompt, user_prompt).strip()
+        parsed: dict[str, Any] | None = None
+        for candidate in [raw, *(_JSON_FENCE_RE.findall(raw) or [])]:
+            try:
+                loaded = json.loads(candidate.strip())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(loaded, dict):
+                parsed = loaded
+                break
+        if isinstance(parsed, dict):
+            return {
+                "root_cause": str(parsed.get("root_cause") or "Identified failing assertion."),
+                "confidence": str(parsed.get("confidence") or "medium"),
+                "patch": str(parsed.get("patch") or raw),
+            }
+        return {
+            "root_cause": "Suggested source patch based on failure output.",
+            "confidence": "medium",
+            "patch": raw,
+        }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -32,6 +33,7 @@ class SandboxResult:
     duration_seconds: float
     timed_out: bool = False
     error_message: str | None = None
+    coverage_data: dict[str, object] | None = None
 
 
 def _run_cmd(
@@ -186,6 +188,10 @@ class SandboxRunner:
         repo_path: Path,
         commit_sha: str,
         generated: GeneratedTests,
+        *,
+        extra_pythonpath: str | None = None,
+        extra_env: dict[str, str] | None = None,
+        timeout_override: int | None = None,
     ) -> SandboxResult:
         """Execute `generated` tests against `commit_sha` in Docker, falling back to an isolated temp dir if Docker is unavailable."""
         docker_available = True
@@ -214,6 +220,9 @@ class SandboxRunner:
                     test_rel_path=test_rel_path,
                     start_time=start_time,
                     fallback_reason=fallback_reason,
+                    extra_pythonpath=extra_pythonpath,
+                    extra_env=extra_env,
+                    timeout_override=timeout_override,
                 )
 
             create_cmd = [
@@ -297,26 +306,61 @@ class SandboxRunner:
         test_rel_path: str,
         start_time: float,
         fallback_reason: str,
+        extra_pythonpath: str | None = None,
+        extra_env: dict[str, str] | None = None,
+        timeout_override: int | None = None,
     ) -> SandboxResult:
-        """Execute pytest in an isolated git-archive temp directory when Docker is unavailable."""
-        cmd = [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-v",
-            "--tb=short",
-            "-p",
-            "no:cacheprovider",
-            test_rel_path,
-        ]
+        """Execute pytest (with coverage.py when available) in an isolated git-archive temp directory."""
+        has_coverage = False
+        try:
+            import coverage  # noqa: F401
+            has_coverage = True
+        except ImportError:
+            has_coverage = False
+
+        if has_coverage:
+            cmd = [
+                sys.executable,
+                "-m",
+                "coverage",
+                "run",
+                "--source=.",
+                "--omit=_delta_tests/*",
+                "-m",
+                "pytest",
+                "-v",
+                "--tb=short",
+                "-p",
+                "no:cacheprovider",
+                test_rel_path,
+            ]
+        else:
+            cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-v",
+                "--tb=short",
+                "-p",
+                "no:cacheprovider",
+                test_rel_path,
+            ]
         safe_env = {
             key: val
             for key, val in os.environ.items()
             if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "LANG", "LC_ALL"}
         }
         safe_env["PYTHONDONTWRITEBYTECODE"] = "1"
-        safe_env["PYTHONPATH"] = str(staging_dir)
+        py_paths = [str(staging_dir)]
+        if extra_pythonpath:
+            py_paths.append(extra_pythonpath)
+        safe_env["PYTHONPATH"] = os.pathsep.join(py_paths)
+        if extra_env:
+            for k, v in extra_env.items():
+                if k and isinstance(v, str):
+                    safe_env[str(k)] = v
         notice = f"[Local Isolated Sandbox] Docker unavailable ({fallback_reason[:120]}); executed in {staging_dir}\n"
+        effective_timeout = float(timeout_override or self.config.sandbox_timeout_seconds)
         try:
             proc = subprocess.run(
                 cmd,
@@ -326,9 +370,47 @@ class SandboxRunner:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=float(self.config.sandbox_timeout_seconds),
+                timeout=effective_timeout,
                 check=False,
             )
+            cov_data: dict[str, object] | None = None
+            if has_coverage and (staging_dir / ".coverage").is_file():
+                cov_json = staging_dir / "_delta_cov.json"
+                subprocess.run(
+                    [sys.executable, "-m", "coverage", "json", "-o", str(cov_json)],
+                    cwd=str(staging_dir),
+                    env=safe_env,
+                    capture_output=True,
+                    timeout=15,
+                    check=False,
+                )
+                if cov_json.is_file():
+                    try:
+                        raw_cov = json.loads(cov_json.read_text(encoding="utf-8"))
+                        totals = raw_cov.get("totals", {})
+                        files_cov = raw_cov.get("files", {})
+                        modules = [
+                            {
+                                "file": fname,
+                                "percent": round(float(finfo.get("summary", {}).get("percent_covered", 0.0)), 1),
+                                "covered": int(finfo.get("summary", {}).get("covered_lines", 0)),
+                                "statements": int(finfo.get("summary", {}).get("num_statements", 0)),
+                                "executed_lines": [int(n) for n in finfo.get("executed_lines", [])][:400],
+                                "missing_lines": [int(n) for n in finfo.get("missing_lines", [])][:400],
+                            }
+                            for fname, finfo in files_cov.items()
+                            if not fname.startswith("_delta_tests")
+                        ]
+                        cov_data = {
+                            "measured": True,
+                            "line_coverage_pct": round(float(totals.get("percent_covered", 0.0)), 1),
+                            "covered_lines": int(totals.get("covered_lines", 0)),
+                            "num_statements": int(totals.get("num_statements", 0)),
+                            "missing_lines": int(totals.get("missing_lines", 0)),
+                            "modules": modules[:15],
+                        }
+                    except (OSError, json.JSONDecodeError, ValueError):
+                        cov_data = None
             duration = time.monotonic() - start_time
             return SandboxResult(
                 passed=proc.returncode == 0,
@@ -337,6 +419,7 @@ class SandboxRunner:
                 stderr=proc.stderr,
                 duration_seconds=round(duration, 3),
                 timed_out=False,
+                coverage_data=cov_data,
             )
         except subprocess.TimeoutExpired as exc:
             duration = time.monotonic() - start_time

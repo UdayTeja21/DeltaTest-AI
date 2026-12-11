@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import zipfile
 import zlib
@@ -323,6 +324,9 @@ def build_docx_report(
         ("Repository Source", f"{source_label}" + (f" ({repo_url})" if repo_url else "")),
         ("Run Timestamp", _format_utc(str(report.get("timestamp", "")))),
         ("Target Files", ", ".join(report.get("target_files") or []) or "-"),
+        ("Failure Category", str(report.get("failure_category") or "none")),
+        ("Code Coverage", f"{(report.get('coverage_report') or {}).get('line_coverage_pct', 0)}% ({(report.get('coverage_report') or {}).get('covered_lines', 0)}/{(report.get('coverage_report') or {}).get('num_statements', 0)} lines)" if (report.get("coverage_report") or {}).get("measured") else "Not measured"),
+        ("Dependencies", f"{(report.get('dependency_report') or {}).get('package_manager', 'none')} ({(report.get('dependency_report') or {}).get('status', 'none')})"),
         ("Generated Suite", str(report.get("generated_test_path") or "-")),
         ("Sandbox Exit Code", str(report.get("sandbox_exit_code") if report.get("sandbox_exit_code") is not None else "-")),
     ]
@@ -707,10 +711,18 @@ def build_pdf_report(
 ) -> bytes:
     """Build a professionally formatted, aligned PDF unit test report."""
     status = str(report.get("status", "unknown")).lower()
+    exec_status = str(report.get("execution_status") or status.upper())
+    failure_cat = str(report.get("failure_category") or "none")
     status_rgb = _STATUS_COLORS_RGB.get(status, (0.20, 0.25, 0.33))
+    if exec_status in {"BLOCKED", "TIMED_OUT", "INFRA_ERROR"}:
+        status_rgb = (0.71, 0.33, 0.04) if exec_status == "BLOCKED" else (0.75, 0.07, 0.24)
     short_sha = str(report.get("short_sha", "commit"))
     counts = parsed_tests.get("counts", {})
     total_tests = int(parsed_tests.get("total", 0))
+    tests_generated = int(report.get("tests_generated_count") or parsed_tests.get("tests_generated") or total_tests)
+    tests_collected = int(parsed_tests.get("tests_collected") or total_tests)
+    tests_executed = int(parsed_tests.get("tests_executed") or (int(counts.get("passed", 0)) + int(counts.get("failed", 0)) + int(counts.get("skipped", 0))))
+    collection_errors = int(parsed_tests.get("collection_errors") or 0)
     passed_tests = int(counts.get("passed", 0))
     pass_rate = parsed_tests.get("pass_rate", 0.0)
     attempts = int(report.get("attempts", 0))
@@ -744,17 +756,17 @@ def build_pdf_report(
     pill_w = 78.0
     pill_x = pdf.MARGIN_L + pdf.CONTENT_W - pill_w - 12.0
     pdf.draw_rect(pill_x, pdf.y - 34.0, pill_w, 20.0, fill_rgb=status_rgb)
-    pdf.draw_text_aligned(pill_x, pill_w, pdf.y - 27.5, status.upper(), align="center", font="F2", size=9.0, rgb=(1.0, 1.0, 1.0))
+    pdf.draw_text_aligned(pill_x, pill_w, pdf.y - 27.5, exec_status, align="center", font="F2", size=8.5, rgb=(1.0, 1.0, 1.0))
     pdf.y -= banner_h + 10.0
 
     # 2. KPI Summary Boxes (5 x 105.6 = 528 pt)
     kpi_h = 40.0
     col_w = pdf.CONTENT_W / 5.0
     kpis = [
-        ("STATUS", status.upper(), status_rgb),
-        ("PASS RATE", f"{pass_rate}%" if total_tests > 0 else "N/A", (0.06, 0.09, 0.16)),
-        ("TESTS PASSED", f"{passed_tests} / {total_tests}", (0.08, 0.50, 0.24) if passed_tests == total_tests and total_tests > 0 else (0.06, 0.09, 0.16)),
-        ("ATTEMPTS", f"{attempts} ({'Repaired' if repaired else '0/1 repair'})", (0.43, 0.16, 0.85) if repaired else (0.06, 0.09, 0.16)),
+        ("EXECUTION STATUS", exec_status, status_rgb),
+        ("PASS RATE", f"{pass_rate}%" if tests_executed > 0 else "N/A", (0.06, 0.09, 0.16)),
+        ("PASSED / EXECUTED", f"{passed_tests} / {tests_executed}", (0.08, 0.50, 0.24) if passed_tests == tests_executed and tests_executed > 0 else (0.06, 0.09, 0.16)),
+        ("GEN / COLLECTED", f"{tests_generated} / {tests_collected} (err:{collection_errors})", (0.43, 0.16, 0.85) if collection_errors > 0 else (0.06, 0.09, 0.16)),
         ("DURATION", f"{duration}s", (0.06, 0.09, 0.16)),
     ]
     for i, (lbl, val, col) in enumerate(kpis):
@@ -773,6 +785,9 @@ def build_pdf_report(
         ("Repository Source", f"{source_label}" + (f" ({repo_url})" if repo_url else "")),
         ("Run Timestamp", _format_utc(str(report.get("timestamp", "")))),
         ("Target Files", ", ".join(report.get("target_files") or []) or "-"),
+        ("Failure Category", str(report.get("failure_category") or "none")),
+        ("Code Coverage", f"{(report.get('coverage_report') or {}).get('line_coverage_pct', 0)}% ({(report.get('coverage_report') or {}).get('covered_lines', 0)}/{(report.get('coverage_report') or {}).get('num_statements', 0)} lines)" if (report.get("coverage_report") or {}).get("measured") else "Not measured"),
+        ("Dependencies", f"{(report.get('dependency_report') or {}).get('package_manager', 'none')} ({(report.get('dependency_report') or {}).get('status', 'none')})"),
         ("Generated Suite", str(report.get("generated_test_path") or "-")),
         ("Sandbox Exit Code", str(report.get("sandbox_exit_code") if report.get("sandbox_exit_code") is not None else "-")),
     ]
@@ -797,15 +812,82 @@ def build_pdf_report(
             pdf.draw_text(pdf.MARGIN_L + label_w + 7.0, pdf.y - 13.5 - li * 12.0, line, font="F1", size=8.8, rgb=(0.06, 0.09, 0.16))
         pdf.y = y_bot
 
-    # 4. Unit Test Case Results Table
-    pdf.section_heading("2. Unit Test Case Results")
+    # 4. Dynamic Lifecycle Stages & Module Coverage
+    sec_idx = 2
+    stages = report.get("lifecycle_stages") or []
+    if stages:
+        pdf.section_heading(f"{sec_idx}. Execution Lifecycle Stages")
+        sec_idx += 1
+        st_cols = [34.0, 200.0, 74.0, 62.0, 158.0]  # 528 pt
+        for si, st in enumerate(stages, start=1):
+            st_name = str(st.get("name", ""))
+            st_stat = str(st.get("status", "")).upper()
+            st_dur = f"{st.get('duration_seconds', 0)}s"
+            st_det = str(st.get("detail", ""))[:40]
+            st_rgb = _STATUS_COLORS_RGB.get(st_stat.lower(), (0.20, 0.25, 0.33))
+            pdf.ensure_space(19.0)
+            y_bot = pdf.y - 19.0
+            bg = (1.0, 1.0, 1.0) if si % 2 == 1 else (0.97, 0.98, 0.99)
+            cx = pdf.MARGIN_L
+            for cw in st_cols:
+                pdf.draw_rect(cx, y_bot, cw, 19.0, fill_rgb=bg, stroke_rgb=(0.82, 0.86, 0.90))
+                cx += cw
+            pdf.draw_text_aligned(pdf.MARGIN_L, st_cols[0], pdf.y - 12.5, str(st.get("step", si)), align="center", font="F1", size=8.0, rgb=(0.39, 0.45, 0.55))
+            pdf.draw_text(pdf.MARGIN_L + st_cols[0] + 6.0, pdf.y - 12.5, st_name, font="F1", size=8.2, rgb=(0.06, 0.09, 0.16))
+            pdf.draw_text_aligned(pdf.MARGIN_L + st_cols[0] + st_cols[1], st_cols[2], pdf.y - 12.5, st_stat, align="center", font="F2", size=7.8, rgb=st_rgb)
+            pdf.draw_text_aligned(pdf.MARGIN_L + st_cols[0] + st_cols[1] + st_cols[2], st_cols[3], pdf.y - 12.5, st_dur, align="right", font="F3", size=8.0, rgb=(0.20, 0.25, 0.33))
+            pdf.draw_text(pdf.MARGIN_L + st_cols[0] + st_cols[1] + st_cols[2] + st_cols[3] + 6.0, pdf.y - 12.5, st_det, font="F1", size=7.6, rgb=(0.35, 0.40, 0.50))
+            pdf.y = y_bot
+
+    cov = report.get("coverage_report") or {}
+    cov_mods = cov.get("modules") or []
+    if cov.get("measured") and cov_mods:
+        pdf.section_heading(f"{sec_idx}. Module Code Coverage Breakdown")
+        sec_idx += 1
+        c_cols = [288.0, 90.0, 70.0, 80.0]  # 528 pt
+        for mi, mod in enumerate(cov_mods[:15], start=1):
+            m_file = str(mod.get("file", ""))[:52]
+            m_stmts = f"{mod.get('covered', 0)} / {mod.get('statements', 0)}"
+            m_pct = float(mod.get("percent", 0.0))
+            pdf.ensure_space(19.0)
+            y_bot = pdf.y - 19.0
+            bg = (1.0, 1.0, 1.0) if mi % 2 == 1 else (0.97, 0.98, 0.99)
+            cx = pdf.MARGIN_L
+            for cw in c_cols:
+                pdf.draw_rect(cx, y_bot, cw, 19.0, fill_rgb=bg, stroke_rgb=(0.82, 0.86, 0.90))
+                cx += cw
+            pdf.draw_text(pdf.MARGIN_L + 6.0, pdf.y - 12.5, m_file, font="F3", size=8.0, rgb=(0.06, 0.09, 0.16))
+            pdf.draw_text_aligned(pdf.MARGIN_L + c_cols[0], c_cols[1], pdf.y - 12.5, m_stmts, align="center", font="F3", size=8.0, rgb=(0.20, 0.25, 0.33))
+            pdf.draw_text_aligned(pdf.MARGIN_L + c_cols[0] + c_cols[1], c_cols[2], pdf.y - 12.5, f"{m_pct:.1f}%", align="right", font="F2", size=8.0, rgb=(0.08, 0.50, 0.24) if m_pct >= 80 else (0.71, 0.33, 0.04))
+            bar_x = pdf.MARGIN_L + c_cols[0] + c_cols[1] + c_cols[2] + 8.0
+            bar_w = c_cols[3] - 16.0
+            pdf.draw_rect(bar_x, y_bot + 6.5, bar_w, 6.0, fill_rgb=(0.89, 0.91, 0.94))
+            pdf.draw_rect(bar_x, y_bot + 6.5, max(1.0, bar_w * min(1.0, m_pct / 100.0)), 6.0, fill_rgb=(0.08, 0.50, 0.24) if m_pct >= 80 else (0.23, 0.51, 0.96))
+            pdf.y = y_bot
+
+    # Unit Test Case Results Table
+    pdf.section_heading(f"{sec_idx}. Unit Test Case Results")
+    sec_idx += 1
     cases = parsed_tests.get("cases", [])
     cols = [32.0, 70.0, 286.0, 140.0]  # sum = 528.0 pt
+
+    def _resolve_target(case_name: str, fallback: str) -> str:
+        t_files = [str(f) for f in (report.get("target_files") or []) if f]
+        if not t_files:
+            return fallback
+        if len(t_files) == 1:
+            return t_files[0]
+        low = case_name.lower()
+        for f in t_files:
+            stem = f.rsplit("/", 1)[-1].split(".")[0].lower()
+            if stem and stem in low:
+                return f
+        return ", ".join(t_files[:2])
 
     def _draw_cases_header() -> None:
         hdr_h = 22.0
         y_bot = pdf.y - hdr_h
-        headers = [("#", "center"), ("STATUS", "center"), ("TEST CASE", "left"), ("SUITE FILE & RUN", "right")]
+        headers = [("#", "center"), ("STATUS", "center"), ("TEST CASE", "left"), ("TARGET SOURCE / RUN", "right")]
         cx = pdf.MARGIN_L
         for (title, align), cw in zip(headers, cols):
             pdf.draw_rect(cx, y_bot, cw, hdr_h, fill_rgb=(0.12, 0.16, 0.23), stroke_rgb=(0.12, 0.16, 0.23))
@@ -821,7 +903,7 @@ def build_pdf_report(
             c_rgb = _STATUS_COLORS_RGB.get(c_status, (0.20, 0.25, 0.33))
             name = str(case.get("name", ""))
             pretty = _prettify_test_name(name)
-            file_info = str(case.get("file", ""))
+            file_info = _resolve_target(name, str(case.get("file", "")))
             prog = str(case.get("progress", ""))
             right_txt = f"{file_info} [{prog}]" if prog else file_info
 
@@ -892,19 +974,77 @@ def build_pdf_report(
 
     failures_block = str(parsed_tests.get("failures_block") or "").strip()
     if failures_block:
-        pdf.section_heading("3. Failure & Traceback Details")
+        pdf.section_heading(f"{sec_idx}. Failure & Traceback Details")
+        sec_idx += 1
         _draw_mono_block(failures_block.splitlines()[:120], bg=(1.0, 0.95, 0.95), border=(0.99, 0.79, 0.79), fg=(0.60, 0.11, 0.11))
 
     warnings_block = str(parsed_tests.get("warnings_block") or "").strip()
     if warnings_block:
-        sec_num = "4" if failures_block else "3"
-        pdf.section_heading(f"{sec_num}. Pytest Warnings Summary")
+        pdf.section_heading(f"{sec_idx}. Pytest Warnings Summary")
+        sec_idx += 1
         _draw_mono_block(warnings_block.splitlines()[:80], bg=(1.0, 0.98, 0.92), border=(0.99, 0.90, 0.54), fg=(0.57, 0.25, 0.05))
 
     if include_code and generated_code.strip():
-        next_num = 3 + (1 if failures_block else 0) + (1 if warnings_block else 0)
-        pdf.section_heading(f"{next_num}. Generated Pytest Suite")
+        pdf.section_heading(f"{sec_idx}. Generated Pytest Suite")
         numbered = [f"{i:4d} | {ln}" for i, ln in enumerate(generated_code.splitlines(), start=1)]
         _draw_mono_block(numbered, bg=(0.97, 0.98, 0.99), border=(0.80, 0.84, 0.88), fg=(0.06, 0.09, 0.16))
 
     return pdf.to_pdf_bytes()
+
+
+def build_sarif_report(
+    report: dict[str, Any],
+    parsed_tests: dict[str, Any],
+) -> bytes:
+    """Build an industry-standard SARIF v2.1.0 report covering test failures and security findings."""
+    results: list[dict[str, Any]] = []
+    target_files = [str(f) for f in (report.get("target_files") or []) if f]
+    default_uri = target_files[0] if target_files else "repository"
+
+    for case in parsed_tests.get("cases") or []:
+        c_status = str(case.get("status", "")).lower()
+        if c_status in {"failed", "error"}:
+            results.append(
+                {
+                    "ruleId": "deltatest/unit-test-failure",
+                    "level": "error",
+                    "message": {
+                        "text": f"Test '{case.get('name', 'unknown')}' {c_status.upper()} on commit {report.get('short_sha', '')}."
+                    },
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": default_uri}}}],
+                }
+            )
+
+    for finding in report.get("security_findings") or []:
+        results.append(
+            {
+                "ruleId": "deltatest/static-security-finding",
+                "level": "warning",
+                "message": {"text": str(finding.get("issue") or "Security warning detected in commit diff.")},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": str(finding.get("file") or default_uri)}
+                        }
+                    }
+                ],
+            }
+        )
+
+    sarif = {
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Delta Test AI",
+                        "version": "1.4.2",
+                        "informationUri": "https://github.com/UdayTeja21/DeltaTest-AI",
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif, indent=2).encode("utf-8")

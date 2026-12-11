@@ -293,17 +293,22 @@ def extract_commit_context(repo_path: Path, ref: str = "HEAD") -> CommitContext:
         file_diff = ""
         file_context = ""
 
-        if is_testable:
+        if not status.upper().startswith("D"):
             file_diff = _run_git(
                 repo_path,
                 ["show", "--no-color", "--unified=5", "--format=", full_sha, "--", path],
             ).strip()
             try:
                 source_text = _run_git(repo_path, ["show", f"{full_sha}:{path}"])
-                file_context = extract_python_context(source_text, file_diff)
+                if path.lower().endswith(".py"):
+                    file_context = extract_python_context(source_text, file_diff)
+                else:
+                    lines = source_text.splitlines()
+                    file_context = "\n".join(lines[:220])[:8000]
             except GitError:
                 file_context = ""
 
+        if is_testable:
             testable_files.append(path)
             if file_diff:
                 diff_chunks.append(file_diff)

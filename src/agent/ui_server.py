@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -18,6 +19,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from agent.config import AgentConfig
 from agent.git_watcher import GitError, extract_commit_context, load_state
 from agent.orchestrator import Orchestrator
+from agent.project_profile import post_github_pr_comment
+from agent.test_generator import TestGenerator, create_provider
 from agent.repo_sources import (
     MAX_UPLOAD_BYTES,
     RepoSource,
@@ -28,7 +31,7 @@ from agent.repo_sources import (
     scan_repository,
     switch_repo_branch,
 )
-from agent.report_exporter import build_docx_report, build_pdf_report
+from agent.report_exporter import build_docx_report, build_pdf_report, build_sarif_report
 from agent.security import (
     RateLimitResult,
     SecurityTelemetry,
@@ -39,10 +42,12 @@ from agent.security import (
     generate_csp_nonce,
     inspect_path_safety,
     is_https_request,
+    scan_json_payload_waf,
     validate_commit_ref,
     validate_github_url,
     verify_access_token,
     verify_cf_access_headers,
+    verify_github_webhook_signature,
     verify_turnstile_token,
 )
 from agent.ui_template import DASHBOARD_HTML
@@ -122,13 +127,35 @@ def parse_pytest_results(stdout: str, stderr: str = "") -> dict[str, Any]:
     failures_block = _extract_section(stdout, ("FAILURES", "ERRORS"))
     warnings_block = _extract_section(stdout, ("warnings summary",))
 
+    collected_match = re.search(r"\bcollected\s+(\d+)\s+items?\b", stdout)
+    tests_executed = counts["passed"] + counts["failed"] + counts["skipped"] + counts["xfail"] + counts["xpass"]
+    collection_errors = counts["error"] if (
+        "error collecting" in stdout.lower()
+        or "during collection" in stdout.lower()
+        or (collected_match and int(collected_match.group(1)) == 0 and counts["error"] > 0)
+    ) else 0
+    tests_collected = int(collected_match.group(1)) if collected_match else tests_executed
+
+    if collection_errors > 0 and tests_executed == 0:
+        execution_status = "BLOCKED"
+    elif counts["failed"] > 0:
+        execution_status = "FAILED"
+    elif tests_executed > 0:
+        execution_status = "PASSED"
+    else:
+        execution_status = "NOT_EXECUTED"
+
     total_tests = sum(counts.values())
-    pass_rate = round((counts["passed"] / total_tests) * 100, 1) if total_tests > 0 else 0.0
+    pass_rate = round((counts["passed"] / tests_executed) * 100, 1) if tests_executed > 0 else 0.0
 
     return {
         "cases": cases,
         "counts": counts,
         "total": total_tests,
+        "tests_collected": tests_collected,
+        "tests_executed": tests_executed,
+        "collection_errors": collection_errors,
+        "execution_status": execution_status,
         "pass_rate": pass_rate,
         "warnings_count": warnings_count,
         "pytest_duration": pytest_duration,
@@ -219,6 +246,62 @@ def compute_summary(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_duration_seconds": avg_duration,
         "total_unit_tests": total_unit_tests,
         "total_unit_passed": total_unit_passed,
+    }
+
+
+def compare_runs(base_report: dict[str, Any], target_report: dict[str, Any]) -> dict[str, Any]:
+    """Compare two RunReport dicts for regressions, newly passing tests, coverage delta, and timing."""
+    base_parsed = parse_pytest_results(str(base_report.get("stdout", "")), str(base_report.get("stderr", "")))
+    target_parsed = parse_pytest_results(str(target_report.get("stdout", "")), str(target_report.get("stderr", "")))
+
+    base_map = {str(c.get("name")): str(c.get("status")) for c in base_parsed.get("cases", [])}
+    target_map = {str(c.get("name")): str(c.get("status")) for c in target_parsed.get("cases", [])}
+
+    newly_failing: list[str] = []
+    newly_passing: list[str] = []
+    for name, t_stat in target_map.items():
+        b_stat = base_map.get(name)
+        if t_stat in {"failed", "error"} and (b_stat == "passed" or b_stat is None):
+            newly_failing.append(name)
+        elif t_stat == "passed" and b_stat in {"failed", "error"}:
+            newly_passing.append(name)
+
+    base_cov = base_report.get("coverage_report") or {}
+    target_cov = target_report.get("coverage_report") or {}
+    cov_delta: float | None = None
+    if base_cov.get("measured") and target_cov.get("measured"):
+        cov_delta = round(float(target_cov.get("line_coverage_pct", 0.0)) - float(base_cov.get("line_coverage_pct", 0.0)), 1)
+
+    dur_delta = round(
+        float(target_report.get("duration_seconds", 0.0)) - float(base_report.get("duration_seconds", 0.0)),
+        3,
+    )
+    pass_rate_delta = round(
+        float(target_parsed.get("pass_rate", 0.0)) - float(base_parsed.get("pass_rate", 0.0)),
+        1,
+    )
+    return {
+        "base": {
+            "run_id": base_report.get("run_id"),
+            "short_sha": base_report.get("short_sha"),
+            "status": base_report.get("status"),
+            "pass_rate": base_parsed.get("pass_rate", 0.0),
+            "duration_seconds": base_report.get("duration_seconds", 0.0),
+            "coverage_pct": base_cov.get("line_coverage_pct") if base_cov.get("measured") else None,
+        },
+        "target": {
+            "run_id": target_report.get("run_id"),
+            "short_sha": target_report.get("short_sha"),
+            "status": target_report.get("status"),
+            "pass_rate": target_parsed.get("pass_rate", 0.0),
+            "duration_seconds": target_report.get("duration_seconds", 0.0),
+            "coverage_pct": target_cov.get("line_coverage_pct") if target_cov.get("measured") else None,
+        },
+        "newly_failing": newly_failing,
+        "newly_passing": newly_passing,
+        "pass_rate_delta": pass_rate_delta,
+        "duration_delta_seconds": dur_delta,
+        "coverage_delta_pct": cov_delta,
     }
 
 
@@ -664,6 +747,9 @@ def create_ui_server(
             self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
             self.send_header("Cross-Origin-Opener-Policy", "same-origin")
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("X-Permitted-Cross-Domain-Policies", "none")
+            self.send_header("X-DNS-Prefetch-Control", "off")
+            self.send_header("X-Request-Id", uuid.uuid4().hex[:16])
             if is_https_request(self.headers):
                 self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
             if rate_info is not None:
@@ -709,16 +795,19 @@ def create_ui_server(
                 return False, None
 
             client_ip = self._client_ip()
-            rate_info = general_limiter.check(f"gen:{client_ip}")
-            if not rate_info.allowed:
-                msg = f"Rate limit exceeded. Retry after {rate_info.retry_after_seconds}s."
-                telemetry.record_block("rate_limit", msg)
-                self._send_json(
-                    HTTPStatus.TOO_MANY_REQUESTS,
-                    {"error": msg},
-                    rate_info=rate_info,
-                )
-                return False, rate_info
+            is_job_poll = method == "GET" and route.startswith("/api/jobs/")
+            rate_info = None
+            if not is_job_poll:
+                rate_info = general_limiter.check(f"gen:{client_ip}")
+                if not rate_info.allowed:
+                    msg = f"Rate limit exceeded. Retry after {rate_info.retry_after_seconds}s."
+                    telemetry.record_block("rate_limit", msg)
+                    self._send_json(
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                        {"error": msg},
+                        rate_info=rate_info,
+                    )
+                    return False, rate_info
 
             if method == "POST" and route in heavy_post_routes:
                 heavy_info = heavy_limiter.check(f"heavy:{client_ip}")
@@ -742,7 +831,7 @@ def create_ui_server(
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": cf_err}, rate_info=rate_info)
                 return False, rate_info
 
-            if method == "POST":
+            if method == "POST" and route != "/api/webhooks/github":
                 csrf_ok, csrf_err = check_csrf_origin(
                     self.headers,
                     allowed_origins=state.config.allowed_origins,
@@ -809,6 +898,11 @@ def create_ui_server(
             if not isinstance(payload, dict):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
                 return None
+            waf_ok, waf_err = scan_json_payload_waf(payload, skip_keys=frozenset({"files"}))
+            if not waf_ok:
+                telemetry.record_block("waf", waf_err or "WAF blocked payload")
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": waf_err})
+                return None
             return payload
 
         def do_GET(self) -> None:  # noqa: N802
@@ -860,6 +954,7 @@ def create_ui_server(
                         "waf_guards": [
                             "SSRF HTTPS URL Guard",
                             "Git-Ref Injection Guard",
+                            "Payload & Prototype-Pollution WAF",
                             "Zip-Slip Upload Guard",
                             "Path-Traversal Guard",
                             "Code Secret & Sink Scanner",
@@ -922,6 +1017,47 @@ def create_ui_server(
                 )
                 return
 
+            if route == "/api/compare":
+                base_id = (query.get("base", [""])[0] or "").strip()
+                target_id = (query.get("target", [""])[0] or "").strip()
+                reports = load_run_reports(state.config.runs_dir)
+                base_rep = next((r for r in reports if str(r.get("run_id")) == base_id), None)
+                target_rep = next((r for r in reports if str(r.get("run_id")) == target_id), None)
+                if base_rep is None or target_rep is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "Both valid 'base' and 'target' run IDs are required."})
+                    return
+                self._send_json(HTTPStatus.OK, compare_runs(base_rep, target_rep), rate_info=rate_info)
+                return
+
+            if route.startswith("/api/runs/") and route.endswith("/coverage"):
+                run_id = unquote(route[len("/api/runs/") : -len("/coverage")]).strip("/")
+                reports = load_run_reports(state.config.runs_dir)
+                match = next((r for r in reports if str(r.get("run_id")) == run_id), None)
+                if match is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Run not found: {run_id}"})
+                    return
+                cov_rep = match.get("coverage_report") or {"measured": False}
+                req_file = (query.get("file", [""])[0] or "").strip()
+                lines_view: list[dict[str, Any]] = []
+                if req_file and cov_rep.get("measured"):
+                    mod = next((m for m in (cov_rep.get("modules") or []) if m.get("file") == req_file), None)
+                    exec_set = set(mod.get("executed_lines") or []) if mod else set()
+                    miss_set = set(mod.get("missing_lines") or []) if mod else set()
+                    src = state.get_active_source()
+                    try:
+                        proc = subprocess.run(
+                            ["git", "-C", str(src.repo_path), "show", f"{match.get('commit_sha')}:{req_file}"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                        )
+                        if proc.returncode == 0:
+                            for idx, text_line in enumerate(proc.stdout.splitlines()[:400], start=1):
+                                state_cov = "covered" if idx in exec_set else ("uncovered" if idx in miss_set else "neutral")
+                                lines_view.append({"line": idx, "text": text_line, "cov": state_cov})
+                    except OSError:
+                        pass
+                self._send_json(HTTPStatus.OK, {"run_id": run_id, "coverage": cov_rep, "file": req_file or None, "lines": lines_view}, rate_info=rate_info)
+                return
+
             if route.startswith("/api/runs/") and route.endswith("/report"):
                 run_id = unquote(route[len("/api/runs/") : -len("/report")]).strip("/")
                 reports = load_run_reports(state.config.runs_dir)
@@ -933,8 +1069,8 @@ def create_ui_server(
                 fmt = (query.get("format", ["pdf"])[0] or "pdf").strip().lower()
                 if fmt == "doc":
                     fmt = "docx"
-                if fmt not in {"docx", "pdf"}:
-                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Supported report formats: docx, pdf"})
+                if fmt not in {"docx", "pdf", "sarif"}:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Supported report formats: docx, pdf, sarif"})
                     return
 
                 include_code_raw = (query.get("include_code", ["1"])[0] or "1").strip().lower()
@@ -945,15 +1081,20 @@ def create_ui_server(
                 )
                 gen_code = _resolve_generated_test_code(state.config, match) if include_code else ""
                 short_sha = str(match.get("short_sha", "commit"))
+                run_ts = str(match.get("run_id", "")).split("_")[1] if "_" in str(match.get("run_id", "")) else "export"
 
                 if fmt == "docx":
                     payload = build_docx_report(match, parsed_tests, gen_code, include_code=include_code)
                     ctype = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    fname = f"unit_test_report_{short_sha}.docx"
+                    fname = f"deltatest_report_{short_sha}_{run_ts}.docx"
+                elif fmt == "sarif":
+                    payload = build_sarif_report(match, parsed_tests)
+                    ctype = "application/sarif+json; charset=utf-8"
+                    fname = f"deltatest_report_{short_sha}_{run_ts}.sarif"
                 else:
                     payload = build_pdf_report(match, parsed_tests, gen_code, include_code=include_code)
                     ctype = "application/pdf"
-                    fname = f"unit_test_report_{short_sha}.pdf"
+                    fname = f"deltatest_report_{short_sha}_{run_ts}.pdf"
 
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", ctype)
@@ -1040,6 +1181,82 @@ def create_ui_server(
 
             ok, rate_info = self._precheck_security("POST", route)
             if not ok:
+                return
+
+            if route == "/api/webhooks/github":
+                raw_bytes = self._read_body(max_bytes=262_144)
+                if raw_bytes is None:
+                    return
+                sig_hdr = self.headers.get("X-Hub-Signature-256", "")
+                if state.config.github_webhook_secret:
+                    sig_ok, sig_err = verify_github_webhook_signature(raw_bytes, sig_hdr, state.config.github_webhook_secret)
+                    if not sig_ok:
+                        telemetry.record_block("auth", sig_err or "Invalid GitHub webhook signature")
+                        self._send_json(HTTPStatus.UNAUTHORIZED, {"error": sig_err})
+                        return
+                try:
+                    event_payload = json.loads(raw_bytes.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON webhook payload."})
+                    return
+                sha_cand = str(
+                    (event_payload.get("head_commit") or {}).get("id")
+                    or ((event_payload.get("pull_request") or {}).get("head") or {}).get("sha")
+                    or event_payload.get("after")
+                    or ""
+                ).strip()
+                if not sha_cand:
+                    self._send_json(HTTPStatus.OK, {"status": "ignored", "reason": "No commit SHA in webhook event."})
+                    return
+                ref_ok, ref_err = validate_commit_ref(sha_cand)
+                if not ref_ok:
+                    telemetry.record_block("waf", ref_err or "Unsafe webhook SHA")
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": ref_err})
+                    return
+                try:
+                    job = state.start_job(sha_cand, allow_repair=True)
+                    pr_num = (event_payload.get("pull_request") or {}).get("number")
+                    repo_full = (event_payload.get("repository") or {}).get("full_name")
+                    gh_tok = os.environ.get("GITHUB_TOKEN", "").strip()
+                    if pr_num and repo_full and gh_tok:
+                        def _post_when_done() -> None:
+                            for _ in range(90):
+                                time.sleep(2.0)
+                                jd = state.get_job(job.job_id) or {}
+                                if jd.get("status") in {"completed", "error"}:
+                                    rep = jd.get("report") or {}
+                                    md = (
+                                        f"### Delta Test AI Verification (`{rep.get('short_sha', sha_cand[:7])}`)\n"
+                                        f"- **Status:** `{rep.get('execution_status', rep.get('status', 'unknown'))}`\n"
+                                        f"- **Security:** `{rep.get('security_status', 'clean')}` · **Framework:** `{rep.get('framework_detected', 'pytest')}`\n"
+                                        f"- **Duration:** `{rep.get('duration_seconds', 0)}s`"
+                                    )
+                                    post_github_pr_comment(str(repo_full), int(pr_num), gh_tok, md)
+                                    break
+                        threading.Thread(target=_post_when_done, daemon=True).start()
+                    self._send_json(HTTPStatus.ACCEPTED, {"status": "queued", "job_id": job.job_id, "sha": sha_cand})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+
+            if route.startswith("/api/runs/") and route.endswith("/suggest-fix"):
+                self._read_body(max_bytes=4096)
+                run_id = unquote(route[len("/api/runs/") : -len("/suggest-fix")]).strip("/")
+                reports = load_run_reports(state.config.runs_dir)
+                match = next((r for r in reports if str(r.get("run_id")) == run_id), None)
+                if match is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"Run not found: {run_id}"})
+                    return
+                try:
+                    state.config.validate(require_api_key=True)
+                    src = state.get_active_source()
+                    ctx = extract_commit_context(src.repo_path, str(match.get("commit_sha", "HEAD")))
+                    gen = TestGenerator(create_provider(state.config))
+                    fail_txt = str(match.get("stdout", "") or "") + "\n" + str(match.get("stderr", "") or "")
+                    patch_info = gen.suggest_source_patch(ctx, fail_txt)
+                    self._send_json(HTTPStatus.OK, patch_info)
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
 
             if route == "/api/sources/upload-zip":

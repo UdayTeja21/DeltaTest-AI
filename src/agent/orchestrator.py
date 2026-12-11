@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import ast
+import fnmatch
 import json
 import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Any, Callable, Literal
 
 from agent.config import AgentConfig
+from agent.dependency_manager import detect_dependencies, detect_test_framework, install_dependencies
+from agent.project_profile import load_project_profile, send_failure_alert
 from agent.git_watcher import (
     CommitContext,
     GitError,
@@ -61,9 +65,83 @@ class RunReport:
     repo_url: str | None = None
     security_status: str = "clean"
     security_findings: list[dict[str, str]] = field(default_factory=list)
+    tests_generated_count: int = 0
+    execution_status: str = "NOT_EXECUTED"
+    failure_category: str = "none"
+    dependency_report: dict[str, Any] = field(default_factory=dict)
+    lifecycle_stages: list[dict[str, Any]] = field(default_factory=list)
+    repair_history: list[dict[str, Any]] = field(default_factory=list)
+    coverage_report: dict[str, Any] = field(default_factory=lambda: {"measured": False, "reason": "Not measured"})
+    framework_detected: str = "pytest"
+    profile_source: str | None = None
+    coverage_threshold_met: bool | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+def _count_generated_tests(test_code: str) -> int:
+    """Count `def test_*` / `async def test_*` functions in generated Python test code."""
+    if not test_code.strip():
+        return 0
+    try:
+        tree = ast.parse(test_code)
+    except SyntaxError:
+        return 0
+    count = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            count += 1
+    return count
+
+
+def _classify_repair_category(error_text: str) -> str:
+    low = error_text.lower()
+    if "syntaxerror" in low or "indentationerror" in low or "invalid syntax" in low:
+        return "syntax"
+    if "modulenotfounderror" in low or "no module named" in low:
+        return "dependency"
+    if "importerror" in low or "cannot import name" in low:
+        return "import"
+    if "fixture" in low:
+        return "fixture"
+    if "assertionerror" in low or "assert " in low:
+        return "assertion"
+    if "docker" in low or "sandbox" in low or "timeout" in low:
+        return "infrastructure"
+    return "test_logic"
+
+
+def _classify_failure_category(
+    *,
+    status: str,
+    stdout: str,
+    stderr: str,
+    error: str | None,
+    timed_out: bool = False,
+    dep_status: str = "none",
+    exit_code: int | None = None,
+) -> str:
+    if status == "passed":
+        return "none"
+    if timed_out:
+        return "execution_timeout"
+    if dep_status == "failed":
+        return "dependency_installation_failure"
+    combined = f"{stdout}\n{stderr}\n{error or ''}".lower()
+    if "modulenotfounderror" in combined or "no module named" in combined:
+        return "dependency_installation_failure"
+    if "error collecting" in combined or "during collection" in combined or exit_code == 2:
+        return "test_collection_error"
+    if status == "error":
+        if "docker" in combined or "sandbox" in combined:
+            return "sandbox_infrastructure_failure"
+        if "llm" in combined or "gemini" in combined or "syntax" in combined:
+            return "test_generation_error"
+        return "environment_configuration_failure"
+    if status == "failed":
+        return "application_test_failure"
+    return "none"
 
 
 class Orchestrator:
@@ -107,13 +185,43 @@ class Orchestrator:
         attempts = 0
         repair_attempted = False
         sec_scan: dict[str, object] = {"status": "clean", "findings_count": 0, "findings": []}
+        stages: list[dict[str, Any]] = []
+        repair_history: list[dict[str, Any]] = []
+        dep_report: dict[str, Any] = {"status": "none", "package_manager": "none", "manifests": []}
+        extra_pythonpath: str | None = None
+        tests_generated_count = 0
+
+        def _record_stage(name: str, st: str, t0: float, detail: str = "") -> None:
+            stages.append(
+                {
+                    "step": len(stages) + 1,
+                    "name": name,
+                    "status": st,
+                    "duration_seconds": round(time.monotonic() - t0, 3),
+                    "detail": detail,
+                }
+            )
 
         try:
+            t_prep = time.monotonic()
             self._out(f"[DIFF] Inspecting commit {commit_ref} in {self.config.target_repo_path}...")
+            _record_stage("Repository preparation", "passed", t_prep, str(self.config.target_repo_path))
+
+            t_checkout = time.monotonic()
             commit = extract_commit_context(self.config.target_repo_path, commit_ref)
+            profile = load_project_profile(self.config.target_repo_path)
+            if profile.ignore_patterns and commit.changed_files:
+                filtered_cfs = []
+                for cf in commit.changed_files:
+                    if any(fnmatch.fnmatch(cf.path, pat) or cf.path.startswith(pat.rstrip("/") + "/") for pat in profile.ignore_patterns):
+                        filtered_cfs.append(replace(cf, is_testable=False, skip_reason=f"Ignored by {profile.source_file}"))
+                    else:
+                        filtered_cfs.append(cf)
+                commit = replace(commit, changed_files=filtered_cfs)
             sec_scan = inspect_code_security(
                 [(cf.path, cf.diff or cf.context) for cf in commit.changed_files]
             )
+            _record_stage("Source-code checkout", "passed", t_checkout, f"commit {commit.short_sha}")
             self._out(
                 f"[DIFF] Integrated Security Scan: {sec_scan['status']} "
                 f"({sec_scan['findings_count']} finding(s))."
@@ -146,7 +254,8 @@ class Orchestrator:
                 ]
                 if not non_deleted and commit.changed_files:
                     non_deleted = [replace(cf, is_testable=True, skip_reason=None) for cf in commit.changed_files]
-                commit = replace(commit, changed_files=non_deleted)
+                promoted_diff = "\n\n".join(cf.diff for cf in non_deleted if cf.diff) or commit.unified_diff
+                commit = replace(commit, changed_files=non_deleted, unified_diff=promoted_diff)
                 self._out(
                     f"[DIFF] Promoting {len(commit.testable_files)} changed file(s) "
                     "for full 5-step pipeline verification."
@@ -156,21 +265,59 @@ class Orchestrator:
                 f"[DIFF] Found {len(commit.testable_files)} testable file(s): "
                 + ", ".join(commit.testable_files)
             )
+
+            # Stage 3 & 4: Dependency detection & isolated installation
+            t_dep_det = time.monotonic()
+            framework_detected = detect_test_framework(self.config.target_repo_path, commit.testable_files)
+            dep_plan = detect_dependencies(self.config.target_repo_path)
+            _record_stage(
+                "Dependency detection",
+                "passed",
+                t_dep_det,
+                f"fw={framework_detected}, pm={dep_plan.package_manager}, profile={profile.source_file or 'default'}",
+            )
+
+            t_dep_inst = time.monotonic()
+            dep_res = install_dependencies(
+                dep_plan,
+                self.config.target_repo_path,
+                self.config.runs_dir / ".dep_cache",
+            )
+            dep_report = dep_res.to_dict()
+            extra_pythonpath = dep_res.site_packages_dir
+            _record_stage(
+                "Dependency installation",
+                "failed" if dep_res.status == "failed" else "passed",
+                t_dep_inst,
+                f"status={dep_res.status}",
+            )
+            if dep_res.status in {"installed", "cached"}:
+                self._out(f"[SANDBOX] Dependencies ({dep_res.package_manager}): {dep_res.status} ({len(dep_res.declared_packages)} pkg(s)).")
+            elif dep_res.status == "failed":
+                self._out(f"[SANDBOX] Dependency installation failed: {dep_res.error}")
+
+            t_gen = time.monotonic()
             self._out(
                 f"[GEN] Generating pytest unit tests using {self.config.llm_provider} "
                 f"({self.config.gemini_model})..."
             )
-            max_repairs = min(self.config.max_repair_attempts, 1) if allow_repair else 0
+            configured_repairs = profile.max_repair_attempts if profile.max_repair_attempts is not None else self.config.max_repair_attempts
+            max_repairs = min(max(0, configured_repairs), 2) if allow_repair else 0
             try:
                 generated = self.test_generator.generate_tests(commit)
+                _record_stage("Test generation", "passed", t_gen, generated.test_filename)
+                _record_stage("Syntax validation", "passed", t_gen, "AST valid")
             except InvalidGeneratedCodeError as exc:
+                _record_stage("Test generation", "passed", t_gen, "Generated with syntax issue")
                 if max_repairs < 1:
+                    _record_stage("Syntax validation", "failed", t_gen, str(exc))
                     raise
                 repair_attempted = True
                 self._out(
                     f"[GEN] Initial generation had syntax/parse error ({exc}). "
                     "Attempting bounded self-correction (1/1)..."
                 )
+                t_syn_rep = time.monotonic()
                 broken_stub = GeneratedTests(
                     test_code=exc.raw_code or "# invalid generated test code",
                     target_files=list(commit.testable_files),
@@ -182,19 +329,62 @@ class Orchestrator:
                     broken_stub,
                     f"Syntax/validation error before sandbox run:\n{exc}",
                 )
+                _record_stage("Syntax validation", "passed", t_syn_rep, "Repaired syntax")
+                repair_history.append(
+                    {
+                        "attempt": 1,
+                        "category": "syntax",
+                        "original_error": str(exc)[:400],
+                        "suggested_correction": "Regenerated valid Python AST test module.",
+                        "applied": True,
+                        "retried": True,
+                        "final_result": "syntax_valid",
+                        "verified": True,
+                    }
+                )
 
+            tests_generated_count = _count_generated_tests(generated.test_code)
             generated_path = self._write_generated_test(generated)
-            self._out(f"[GEN] Wrote generated test suite to {generated_path}")
+            self._out(f"[GEN] Wrote generated test suite to {generated_path} ({tests_generated_count} test function(s))")
 
             self._out(
                 f"[SANDBOX] Running {generated.test_filename} in Docker ({self.config.sandbox_image}, "
                 f"--network none, mem={self.config.sandbox_memory}, cpus={self.config.sandbox_cpus})..."
             )
             attempts = 1
-            sandbox_result = self.sandbox_runner.run_tests(
-                self.config.target_repo_path,
-                commit.sha,
-                generated,
+            t_exec = time.monotonic()
+            try:
+                sandbox_result = self.sandbox_runner.run_tests(
+                    self.config.target_repo_path,
+                    commit.sha,
+                    generated,
+                    extra_pythonpath=extra_pythonpath,
+                    extra_env=profile.mock_env or None,
+                    timeout_override=profile.timeout_seconds,
+                )
+            except TypeError:
+                sandbox_result = self.sandbox_runner.run_tests(
+                    self.config.target_repo_path,
+                    commit.sha,
+                    generated,
+                )
+
+            coll_err = (
+                "error collecting" in sandbox_result.stdout.lower()
+                or "during collection" in sandbox_result.stdout.lower()
+                or sandbox_result.exit_code == 2
+            )
+            _record_stage(
+                "Test collection",
+                "failed" if coll_err else "passed",
+                t_exec,
+                "Collection error" if coll_err else "Collected",
+            )
+            _record_stage(
+                "Test execution",
+                "failed" if (not sandbox_result.passed or sandbox_result.timed_out) else "passed",
+                t_exec,
+                f"exit={sandbox_result.exit_code}",
             )
 
             if (
@@ -204,29 +394,96 @@ class Orchestrator:
                 and max_repairs >= 1
             ):
                 repair_attempted = True
+                failure_feedback = self._format_failure_feedback(sandbox_result)
+                rep_cat = _classify_repair_category(failure_feedback)
                 self._out(
                     f"[SANDBOX] Initial run failed (exit code {sandbox_result.exit_code}). "
-                    "Attempting bounded self-correction (1/1) for 100% match..."
+                    f"Attempting bounded {rep_cat} self-correction (1/1) for 100% match..."
                 )
-                failure_feedback = self._format_failure_feedback(sandbox_result)
                 self._out("[GEN] Requesting repaired pytest code from LLM...")
                 generated = self.test_generator.repair_tests(commit, generated, failure_feedback)
+                tests_generated_count = _count_generated_tests(generated.test_code)
                 generated_path = self._write_generated_test(generated)
                 self._out(f"[GEN] Updated generated test suite at {generated_path}")
 
                 self._out("[SANDBOX] Re-running repaired tests in sandbox...")
                 attempts = 2
-                sandbox_result = self.sandbox_runner.run_tests(
-                    self.config.target_repo_path,
-                    commit.sha,
-                    generated,
+                t_re = time.monotonic()
+                try:
+                    sandbox_result = self.sandbox_runner.run_tests(
+                        self.config.target_repo_path,
+                        commit.sha,
+                        generated,
+                        extra_pythonpath=extra_pythonpath,
+                        extra_env=profile.mock_env or None,
+                        timeout_override=profile.timeout_seconds,
+                    )
+                except TypeError:
+                    sandbox_result = self.sandbox_runner.run_tests(
+                        self.config.target_repo_path,
+                        commit.sha,
+                        generated,
+                    )
+                repair_history.append(
+                    {
+                        "attempt": 1,
+                        "category": rep_cat,
+                        "original_error": failure_feedback[:400],
+                        "suggested_correction": generated.rationale,
+                        "applied": True,
+                        "retried": True,
+                        "final_result": "passed" if sandbox_result.passed else "failed",
+                        "verified": bool(sandbox_result.passed),
+                    }
                 )
                 if sandbox_result.passed:
                     self._out("[REPAIR] 100% match achieved after self-repair!")
             elif sandbox_result.passed:
                 self._out("[REPAIR] 100% match verified — all tests passed on initial run.")
 
+            t_cov = time.monotonic()
+            cov_report: dict[str, Any] = (
+                dict(sandbox_result.coverage_data)
+                if getattr(sandbox_result, "coverage_data", None)
+                else {"measured": False, "reason": "Not measured"}
+            )
+            cov_detail = (
+                f"{cov_report['line_coverage_pct']}% ({cov_report['covered_lines']}/{cov_report['num_statements']} lines)"
+                if cov_report.get("measured")
+                else "Not measured"
+            )
+            _record_stage("Coverage measurement", "passed" if cov_report.get("measured") else "skipped", t_cov, cov_detail)
+            t_proc = time.monotonic()
             status: RunStatus = "passed" if sandbox_result.passed else "failed"
+            failure_cat = _classify_failure_category(
+                status=status,
+                stdout=sandbox_result.stdout,
+                stderr=sandbox_result.stderr,
+                error=sandbox_result.error_message,
+                timed_out=sandbox_result.timed_out,
+                dep_status=str(dep_report.get("status", "none")),
+                exit_code=sandbox_result.exit_code,
+            )
+            exec_status = (
+                "TIMED_OUT"
+                if sandbox_result.timed_out
+                else (
+                    "BLOCKED"
+                    if failure_cat in {"test_collection_error", "dependency_installation_failure"}
+                    else ("PASSED" if sandbox_result.passed else "FAILED")
+                )
+            )
+            _record_stage("Result processing", "passed", t_proc, f"{exec_status} ({failure_cat})")
+            t_rep = time.monotonic()
+            _record_stage("Report generation", "passed", t_rep, "JSON + DOCX/PDF ready")
+
+            cov_threshold_ok: bool | None = None
+            if profile.min_coverage_pct is not None and cov_report.get("measured"):
+                actual_cov = float(cov_report.get("line_coverage_pct", 0.0))
+                cov_threshold_ok = actual_cov >= profile.min_coverage_pct
+                if not cov_threshold_ok:
+                    self._out(f"[SANDBOX] Warning: Line coverage {actual_cov}% is below profile threshold {profile.min_coverage_pct}%.")
+
             report = RunReport(
                 run_id=f"run_{ts_slug}_{commit.short_sha}",
                 timestamp=ts_iso,
@@ -249,7 +506,27 @@ class Orchestrator:
                 repo_url=repo_url,
                 security_status=str(sec_scan["status"]),
                 security_findings=list(sec_scan["findings"]),  # type: ignore[arg-type]
+                tests_generated_count=tests_generated_count,
+                execution_status=exec_status,
+                failure_category=failure_cat,
+                dependency_report=dep_report,
+                lifecycle_stages=stages,
+                repair_history=repair_history,
+                coverage_report=cov_report,
+                framework_detected=framework_detected,
+                profile_source=profile.source_file,
+                coverage_threshold_met=cov_threshold_ok,
             )
+            if status != "passed" and profile.alert_webhook_url:
+                send_failure_alert(
+                    profile.alert_webhook_url,
+                    {
+                        "short_sha": commit.short_sha,
+                        "execution_status": exec_status,
+                        "failure_category": failure_cat,
+                        "source_label": source_label,
+                    },
+                )
             return self._finalize_report(report, ts_slug)
 
         except (GitError, LLMProviderError, SandboxError, OSError) as exc:

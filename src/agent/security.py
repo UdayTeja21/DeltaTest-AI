@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -260,6 +261,42 @@ def inspect_path_safety(raw_path: str) -> tuple[bool, str | None]:
 
 
 _SAFE_COMMIT_REF_RE = re.compile(r"^[A-Za-z0-9._/~^-]{1,120}$")
+_WAF_XSS_RE = re.compile(r"(?:<\s*script\b|javascript\s*:|\bon(?:error|load|click)\s*=)", re.IGNORECASE)
+_POISON_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+
+
+def scan_json_payload_waf(
+    obj: Any,
+    *,
+    depth: int = 0,
+    skip_keys: frozenset[str] = frozenset(),
+) -> tuple[bool, str | None]:
+    """Inspect parsed JSON payloads against prototype pollution, deep nesting, null bytes, and XSS probes."""
+    if depth > 12:
+        return False, "WAF Guard: JSON payload nesting exceeds safe depth limit."
+    if isinstance(obj, dict):
+        for key, val in obj.items():
+            k_str = str(key)
+            if k_str in _POISON_KEYS:
+                return False, f"WAF Guard: Blocked unsafe JSON key '{k_str}'."
+            if "\x00" in k_str:
+                return False, "WAF Guard: Null byte detected in JSON key."
+            if k_str in skip_keys:
+                continue
+            ok, err = scan_json_payload_waf(val, depth=depth + 1, skip_keys=skip_keys)
+            if not ok:
+                return False, err
+    elif isinstance(obj, list):
+        for item in obj:
+            ok, err = scan_json_payload_waf(item, depth=depth + 1, skip_keys=skip_keys)
+            if not ok:
+                return False, err
+    elif isinstance(obj, str):
+        if "\x00" in obj:
+            return False, "WAF Guard: Null byte detected in JSON string."
+        if _WAF_XSS_RE.search(obj):
+            return False, "WAF Guard: Blocked potentially unsafe script/XSS payload."
+    return True, None
 _SECRET_AND_RISKY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Hardcoded API/Cloud token", re.compile(r"(?:AIza[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{20,})")),
     ("Dynamic eval/exec call", re.compile(r"\b(?:eval|exec)\s*\(")),
@@ -378,3 +415,20 @@ def inspect_code_security(files_and_diffs: list[tuple[str, str]]) -> dict[str, A
         "findings_count": len(findings),
         "findings": findings[:20],
     }
+
+
+def verify_github_webhook_signature(
+    raw_body: bytes,
+    signature_header: str,
+    secret: str,
+) -> tuple[bool, str | None]:
+    """Verify GitHub X-Hub-Signature-256 HMAC signature in constant time."""
+    if not secret:
+        return False, "GitHub webhook secret (GITHUB_WEBHOOK_SECRET) is not configured."
+    sig = (signature_header or "").strip()
+    if not sig.startswith("sha256="):
+        return False, "Missing or invalid X-Hub-Signature-256 header."
+    expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, sig):
+        return False, "Invalid GitHub webhook signature."
+    return True, None
