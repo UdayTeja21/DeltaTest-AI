@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: delta-test-ai
+    runtime: docker
+    branch: prod1
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: TARGET_REPO_PATH
+        value: "/app"

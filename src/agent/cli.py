@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import webbrowser
 from dataclasses import replace
@@ -108,14 +109,14 @@ def build_parser() -> argparse.ArgumentParser:
     ui_parser.add_argument(
         "--host",
         type=str,
-        default="127.0.0.1",
-        help="Host interface to bind (default: 127.0.0.1).",
+        default=None,
+        help="Host interface to bind (default: 0.0.0.0 when PORT is set, else 127.0.0.1).",
     )
     ui_parser.add_argument(
         "--port",
         type=int,
-        default=8765,
-        help="Port to serve the dashboard on (default: 8765).",
+        default=None,
+        help="Port to serve the dashboard on (default: $PORT or 8765).",
     )
     ui_parser.add_argument(
         "--repo",
@@ -167,10 +168,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
     if args.command == "ui":
-        server = create_ui_server(config, host=args.host, port=args.port)
-        url = f"http://{args.host}:{server.server_port}"
+        env_port = os.environ.get("PORT", "").strip()
+        bind_port = args.port if args.port is not None else (int(env_port) if env_port.isdigit() else 8765)
+        bind_host = args.host or os.environ.get("HOST", "").strip() or ("0.0.0.0" if env_port else "127.0.0.1")
+        server = create_ui_server(config, host=bind_host, port=bind_port)
+        url = f"http://{bind_host}:{server.server_port}"
         print(f"[UI] Delta Test AI dashboard running at {url} (Ctrl+C to stop)")
-        if not args.no_open:
+        if not args.no_open and bind_host in {"127.0.0.1", "localhost"}:
             webbrowser.open(url)
         try:
             server.serve_forever()
