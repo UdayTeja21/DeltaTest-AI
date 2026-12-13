@@ -230,6 +230,27 @@ You will see staged progress output:
 
 ---
 
+---
+
+## Live Deployment & Links
+
+| Resource | Link / Reference |
+| :--- | :--- |
+| **Live Web Dashboard (Render)** | https://deltatest-ai.onrender.com |
+| **Health Check Endpoint** | https://deltatest-ai.onrender.com/api/health |
+| **Custom Subdomain (`is-a.dev`)** | `https://deltatest-ai.is-a.dev` ([is-a-dev/register#65312](https://github.com/is-a-dev/register/pull/65312)) |
+| **24/7 Keep-Alive Monitor (UptimeRobot)** | https://dashboard.uptimerobot.com/monitors/804996699 |
+| **Source Repository (`prod1`)** | https://github.com/UdayTeja21/DeltaTest-AI/tree/prod1 |
+| **Cloud Configs** | `Dockerfile`, `render.yaml`, `railway.toml`, `deploy/docker-compose.yml` |
+
+### Self-Hosted Docker + Cloudflare Tunnel
+
+```powershell
+docker compose -f deploy/docker-compose.yml --profile cloudflare up -d
+```
+
+---
+
 ## Running the Agent's Own Test Suite
 
 ```powershell
